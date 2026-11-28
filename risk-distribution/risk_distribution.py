@@ -26,7 +26,7 @@ TICKER = "QQQ"
 
 # holding period used for the stop analysis
 STOP_MONTHS = 12 
-# Stop distances and MAE/drawdown levels (0.10 = 10%); on Risk Summary, only the 'being down' rows use them               
+# Stop distances and MAE/drawdown levels (0.10 = 10%); also used for the loss, 'being down' and drawdown rows on Risk Summary               
 STOP_LEVELS = [0.05, 0.075, 0.10, 0.125, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70]
 # how long each investment is held, in months    
 HOLDING_MONTHS = [1, 3, 6, 12, 24, 36, 60, 120] 
@@ -577,7 +577,8 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
                 "=PERCENTILE({R},%s)" % (q / 100), PCT) for q in (1, 5, 10, 25, 75, 90, 95, 99)]
             + [("Best", "=MAX({R})", PCT)]),
         ("Chance of ENDING with a loss", [("Any loss", prob("R", "<0"), PCT)]
-            + [(f"Loss worse than {x}%", prob("R", f"<-{x / 100}"), PCT) for x in (10, 20, 30, 40)]),
+            + [(f"Loss worse than {lv * 100:g}%", prob("R", f"<{-lv - 1e-12:.12f}"), PCT)
+               for lv in levels]),
         ("Tail risk (loss shown as a positive number; 0% = no loss at that level)", [
             ("95% VaR", "=MAX(0,-PERCENTILE({R},0.05))", PCT),
             ("95% CVaR (average of worst 5%)", cvar(0.05), PCT),
@@ -597,8 +598,8 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
             ("Median max drawdown", "=MEDIAN({D})", PCT),
             ("Severe case (5th percentile)", "=PERCENTILE({D},0.05)", PCT),
             ("Worst max drawdown", "=MIN({D})", PCT)]
-            + [(f"Chance of a drawdown of {x}% or more", prob("D", f"<=-{x / 100}"), PCT)
-               for x in (10, 20, 30, 50)]),
+            + [(f"Chance of a drawdown of {lv * 100:g}% or more",
+                prob("D", f"<={at_or_below(lv)}"), PCT) for lv in levels]),
     ]
     put(summ, 1, 1, f"{name}: holding-period risk, {subtitle}").font = Font(
         name="Arial", bold=True, size=14)

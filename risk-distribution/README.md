@@ -264,11 +264,11 @@ One column per holding period. **Start here.**
 |---|---|---|
 | Sample | Window count and approx. non-overlapping periods | Low non-overlapping counts mean limited evidence |
 | Distribution of holding-period return | Mean, median, standard deviation, skew, excess kurtosis, worst, best, and percentiles 1, 5, 10, 25, 75, 90, 95, 99 | A 5th percentile of X means about 5% of windows were at or below X |
-| Chance of ENDING with a loss | Any loss, and losses worse than 10%, 20%, 30%, 40% | Looks only at the end of each window |
+| Chance of ENDING with a loss | Any loss, and losses worse than each `STOP_LEVELS` size | Looks only at the end of each window |
 | Tail risk | VaR and CVaR at 95% and 99% | Positive numbers are losses |
 | Annualized returns | Median, 5th percentile, 1st percentile, worst | "n/a" below 1 year |
 | Fall below entry price | Share of windows down each `STOP_LEVELS` distance or more at some point; median, 5th-percentile and worst lowest point | Includes windows that later recovered |
-| Peak-to-trough drawdown | Median, severe (5th percentile) and worst drawdown; share of windows with a drawdown of 10%, 20%, 30%, 50% or more | More negative means a deeper fall |
+| Peak-to-trough drawdown | Median, severe (5th percentile) and worst drawdown; share of windows with a drawdown of each `STOP_LEVELS` size or more | More negative means a deeper fall |
 
 ### 4.2 MAE Analysis
 
@@ -452,7 +452,7 @@ Edit these near the top of `risk_distribution.py`, save, and run again.
 | `TICKER` | `"QQQ"` | Default symbol |
 | `HOLDING_MONTHS` | `[1, 3, 6, 12, 24, 36, 60, 120]` | Holding periods, as positive whole months |
 | `STOP_MONTHS` | `12` | Holding period for stop analysis; must also be in `HOLDING_MONTHS` |
-| `STOP_LEVELS` | `[0.05, ... 0.70]` | Stop distances as decimals (`0.10` = 10%), for the "being down" rows on Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Stop Analysis and the stop testing lab |
+| `STOP_LEVELS` | `[0.05, ... 0.70]` | Stop distances as decimals (`0.10` = 10%), for the loss, "being down" and drawdown rows on Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Stop Analysis and the stop testing lab |
 | `MA_FILTER` | `"all"` | Entry filter: `"all"`, `"above"` or `"below"` ([section 3.9](#39-moving-average-entry-filter)) |
 | `MA_PERIOD` | `200` | Moving average length in trading days; used by `above` and `below` |
 | `HIST_BINS` | `30` | Approximate number of histogram bins |
@@ -462,7 +462,7 @@ Edit these near the top of `risk_distribution.py`, save, and run again.
 
 Settings for the stop tests (slippage, cash yield, volatility multiples, block lengths and so on) are at the top of `stop_lab.py`.
 
-On Risk Summary, the ending-loss and drawdown thresholds, and the 95% and 99% tail levels, are set inside the `build` function.
+The 95% and 99% tail levels on Risk Summary are set inside the `build` function.
 
 ---
 
