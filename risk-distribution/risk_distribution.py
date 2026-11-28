@@ -26,7 +26,7 @@ TICKER = "QQQ"
 
 # holding period used for the stop analysis
 STOP_MONTHS = 12 
-# Stop distances and MAE/drawdown levels (0.10 = 10%); not used by Risk Summary               
+# Stop distances and MAE/drawdown levels (0.10 = 10%); on Risk Summary, only the 'being down' rows use them               
 STOP_LEVELS = [0.05, 0.075, 0.10, 0.125, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70]
 # how long each investment is held, in months    
 HOLDING_MONTHS = [1, 3, 6, 12, 24, 36, 60, 120] 
@@ -587,8 +587,9 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
             ("Median", "=MEDIAN({A})", PCT), ("5th percentile", "=PERCENTILE({A},0.05)", PCT),
             ("1st percentile", "=PERCENTILE({A},0.01)", PCT), ("Worst", "=MIN({A})", PCT)]),
         ("DURING the holding period: fall below entry price (daily closes)", [
-            (f"Chance of being down {x}% or more at some point", prob("L", f"<=-{x / 100}"), PCT)
-            for x in (10, 20, 30, 40)]
+            (f"Chance of being down {lv * 100:g}% or more at some point",
+             prob("L", f"<={at_or_below(lv)}"), PCT)
+            for lv in levels]
             + [("Median lowest point", "=MEDIAN({L})", PCT),
                ("5th percentile lowest point", "=PERCENTILE({L},0.05)", PCT),
                ("Worst lowest point", "=MIN({L})", PCT)]),
