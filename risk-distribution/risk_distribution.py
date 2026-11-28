@@ -22,7 +22,7 @@ from openpyxl.worksheet.formula import ArrayFormula
 from stop_lab import add_stop_lab, entry_allowed, filter_text
 
 # ---------------- SETTINGS (edit these) ----------------
-TICKER = "BTC-USD"
+TICKER = "QQQ"
 
 # holding period used for the stop analysis
 STOP_MONTHS = 12 
