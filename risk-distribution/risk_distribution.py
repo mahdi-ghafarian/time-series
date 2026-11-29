@@ -22,11 +22,11 @@ from openpyxl.worksheet.formula import ArrayFormula
 from stop_lab import add_stop_lab, entry_allowed, filter_text
 
 # ---------------- SETTINGS (edit these) ----------------
-TICKER = "QQQ"
+TICKER = "NVDA"
 
 # holding period used for the stop analysis
 STOP_MONTHS = 12 
-# Stop distances and MAE/drawdown levels (0.10 = 10%); also used for the loss, 'being down' and drawdown rows on Risk Summary               
+# Stop distances and MAE/drawdown levels (0.10 = 10%)
 STOP_LEVELS = [0.05, 0.075, 0.10, 0.125, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70]
 # how long each investment is held, in months    
 HOLDING_MONTHS = [1, 3, 6, 12, 24, 36, 60, 120] 
