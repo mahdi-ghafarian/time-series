@@ -22,14 +22,14 @@ from openpyxl.worksheet.formula import ArrayFormula
 from stop_lab import add_stop_lab, entry_allowed, filter_text
 
 # ---------------- SETTINGS (edit these) ----------------
-TICKER = "NVDA"
+TICKER = "QQQ"
 
 # holding period used for the stop and target analysis
 STOP_MONTHS = 12 
 # Stop distances and MAE/drawdown levels (0.10 = 10%)
-STOP_LEVELS = [0.05, 0.075, 0.10, 0.125, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70]
+STOP_LEVELS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50]
 # Target (take-profit) gains above entry, as decimals (0.10 = 10%, 1.00 = 100%)
-TARGET_LEVELS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.75, 1.00, 1.50, 2.00]
+TARGET_LEVELS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.60, 0.70, 0.80, 0.90, 1.00, 1.50, 2.00]
 # how long each investment is held, in months    
 HOLDING_MONTHS = [1, 3, 6, 12, 24, 36, 60, 120] 
 # approximate number of histogram bars
