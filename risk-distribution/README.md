@@ -30,6 +30,7 @@ To quantify the risk of holding an investment for a set period, using every avai
 - After a fall of a given size, how did windows end, and how did holding compare with exiting?
 - How would a fixed or trailing stop have changed the 1-year results?
 - How high did prices go, and would selling at a target have beaten holding?
+- With a stop and a target together, which came first, and what did the pair change?
 
 The results describe the past. They are **not forecasts**, and the program does not recommend an investment, a stop or a target.
 
@@ -211,7 +212,7 @@ Controls which windows are tested, based on the price **on the day the window st
 - The average is a **simple** moving average of the last `MA_PERIOD` **trading days**, including the start day's close. It uses no later prices. The test assumes you can still enter at that same close. In practice, a signal confirmed at the close may only be traded later.
 - The condition is checked **only at entry**. The price may cross the average during the window. Crossing does not end a window or trigger a stop.
 - The first `MA_PERIOD - 1` days have no full average, so they are excluded in `above` and `below`. These two modes together cover every window that starts after that point.
-- The filter applies to all holding periods and to Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Distribution, Worst Periods, Stop Analysis, MFE Analysis, After the Target, Target Analysis and the stop testing lab. "Full history" and "all windows" then mean all **qualifying** windows.
+- The filter applies to all holding periods and to Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Distribution, Worst Periods, Stop Analysis, MFE Analysis, After the Target, Target Analysis, First Hit, Stop-Target Analysis and the stop testing lab. "Full history" and "all windows" then mean all **qualifying** windows.
 - A holding period needs at least 60 qualifying windows. The stop lab needs at least 750 after its volatility warm-up. Otherwise they are left out. With fewer windows, some decades may not be eligible, and the walk-forward test may have fewer years or not run.
 - **Approx. non-overlapping periods** becomes a count of qualifying windows that do not overlap, because dividing the date span by the holding period would overstate the evidence.
 - **Bootstrap:** the average is recalculated on each resampled history and only matching start days are tested. A history with fewer than 20 matching starts is redrawn, and the number of redraws is printed. This favors histories with enough matching days. If redraws become too frequent, the bootstrap is skipped. Because it joins blocks of returns, it can break trends, so be especially cautious with filtered bootstrap results.
@@ -239,7 +240,7 @@ Example with made-up prices **100 → 150 → 90 → 120**: R is **+20%**, MFE *
 | Sale price | **Exactly the target**, so any overshoot is ignored (150 above is recorded as 125) |
 | After the sale | Cash earning 0% to the end of the window. No re-entry |
 | No hit | Held to the end |
-| Not included | Stops, trailing targets, partial sales, costs, taxes, slippage, intraday highs |
+| Not included | Stops (see [3.11](#311-stop-and-target-together)), trailing targets, partial sales, costs, taxes, slippage, intraday highs |
 
 **About the sale price.** Counting the sale at the target approximates a resting sell limit order, but it is not a simulation of one. An order would also fill on days where only the intraday high reaches the target, and could fill above the target after a price gap. The rule also records a sale at the target after seeing a higher close, which could not be traded that way. The column **Benefit if sold at trigger close** shows how much the answer changes if the trigger close is used instead. That is a sensitivity check, not a tradable fill.
 
@@ -247,6 +248,24 @@ Because the exit return is always the target:
 
 - **% ending below target** is also the share of hit windows where selling did better.
 - **Target benefit when hit** = `target - mean R of hit windows`.
+
+### 3.11 Stop and target together
+
+Each stop in `STOP_LEVELS` is paired with each target in `TARGET_LEVELS`, for the stop holding period. Fixed and trailing stops are tested separately.
+
+| Item | Rule |
+|---|---|
+| Which exit | **Whichever triggers first**, on daily closes. The other is then cancelled |
+| Stop sale | At the close that triggered it, which can be **below** the stop level |
+| Target sale | Exactly at the target, even if the close was higher |
+| Neither | Held to the end of the window |
+| After a sale | Cash at 0%. No re-entry, costs, taxes or slippage |
+
+One close cannot trigger both: the first close at a target is above the entry price and is a new high, so neither kind of stop is triggered by it.
+
+Example with made-up prices **100 → 88 → 130 → 105**, using a 10% fixed stop and a 25% target: the **stop is first**, selling at 88 (-12%). The price later reaches the target, and holding ends at +5%. So this window counts as "later reached the target", and selling at the stop did **worse** than holding by 17 points.
+
+The two sale rules are not symmetrical. A stop includes any overshoot against you, while a target ignores any overshoot in your favor. Real orders can fill differently; see **About the sale price** in [section 3.10](#310-target-analysis).
 
 ---
 
@@ -264,8 +283,12 @@ Because the exit return is always the target:
 | **How high** did prices go, and how much was given back? | MFE Analysis |
 | Once a **target** was reached, was selling better? | After the Target |
 | How did a target affect results across all windows? | Target Analysis |
+| With both, **which was hit first**, and was selling then better? | First Hit |
+| What did each **stop and target pair** change? | Stop-Target Analysis |
 
 For targets, read: **MFE Analysis → After the Target → Target Analysis** ([5.4](#54-decide-whether-to-use-a-target)).
+
+For both together, first read the stop and target tabs on their own, then **First Hit → Stop-Target Analysis** ([5.5](#55-combine-a-stop-and-a-target)).
 
 For stops, read in this order: **depth → after the hit → effect of the stop → robustness**. Fixed stops go with MAE (fall from entry). Trailing stops go with drawdown (fall from the highest close since entry). Risk Summary repeats a few depth figures as an overview.
 
@@ -286,6 +309,8 @@ For stops, read in this order: **depth → after the hit → effect of the stop 
 | [MFE Analysis](#412-mfe-analysis) | How far prices rose above entry and gain given back | Always |
 | [After the Target](#413-after-the-target) | Holding compared with selling at a target | Always (part 1 needs the stop holding period) |
 | [Target Analysis](#414-target-analysis) | Effect of each target | Stop holding period included |
+| [First Hit](#416-first-hit) | Which of stop or target came first, and what happened later | Stop holding period included |
+| [Stop-Target Analysis](#417-stop-target-analysis) | Effect of each stop and target pair | Stop holding period included |
 | [Distribution](#46-distribution) | Histograms and cumulative frequencies | Always |
 | [Worst Periods](#47-worst-periods) | Worst historical windows and their dates | Always |
 | [Data](#48-data) | Prices and results for every window | Always |
@@ -507,6 +532,69 @@ One row per window in the stop holding period: end date, **No target** return, t
 | `days to target` | Calendar days from entry to the trigger |
 | `days left` | Calendar days from the trigger to the window end |
 
+### 4.16 First Hit
+
+**With a stop and a target together, which came first, and was selling then better than holding?**
+
+Each table is a **grid**: stop levels down the side and target levels across the top. The list at the top of the tab links to each section. All fixed-stop grids come first, then all trailing-stop grids. The tab's title shows the number of windows. `-` means no window was in the group.
+
+**1. Which came first?**
+
+| Grid | Meaning |
+|---|---|
+| % of windows: STOP first, TARGET first, NEITHER hit | The three shares add to 100%. Windows in the first group = share x number of windows |
+| Separate episodes: stop first, target first | Windows in the group that do not overlap. A rough guide to the amount of evidence |
+| Median calendar days to the stop, when stop first | Time from entry to the triggering close |
+| Median calendar days to the target, when target first | The same for the target |
+
+**2a. When the stop came first.** "Held" and "later" describe what would have happened with **no sale**.
+
+| Grid | Meaning |
+|---|---|
+| % that later reached the target | Windows the stop took out before the target would have been reached |
+| Mean return from selling at the stop | Average actual sale result, including overshoot |
+| Mean return if held to the end | Average result of the same windows with no exit |
+| Stop benefit | `sale - held`. **Positive means selling did better on average** |
+| % of stop-first windows where selling did better | Share where holding ended below the sale result |
+
+Reaching the target later does not mean the window **ended** there. Use the held return to see where it ended.
+
+**2b. When the target came first.**
+
+| Grid | Meaning |
+|---|---|
+| % that later triggered the stop | Share where the stop rule would have triggered after the target. A trailing stop is measured from the highest close since entry |
+| Mean return if held to the end | Average result of these windows with no exit |
+| Target benefit | `target - held`. **Positive means selling did better on average** |
+| % of target-first windows where selling did better | Share where holding ended below the target |
+
+### 4.17 Stop-Target Analysis
+
+**What did each pair change across all windows?** The layout matches First Hit, with a contents list, then fixed and trailing stops.
+
+**Results grids** have one extra row and column for comparison:
+
+| Position in the grid | What it is |
+|---|---|
+| `No stop` row, `No target` column (the corner) | No exit: held to the end |
+| `No stop` row | Each target **alone** |
+| `No target` column | Each stop **alone** |
+| All other cells | The pair together |
+
+The measures are mean return, median return, % ending with a loss, 5th percentile, 95% CVaR (a negative number means a gain), and Mean / CVaR for all windows and each half (`n/a` if CVaR is zero or negative). The single-exit cells match [Stop Analysis](#45-stop-analysis) and [Target Analysis](#414-target-analysis).
+
+**Mean change grids** show differences in mean return, in percentage points:
+
+| Grid | Question |
+|---|---|
+| vs NO EXIT | Did the pair raise or lower the mean compared with holding? |
+| vs the STOP ALONE | What did **adding the target** to this stop do? |
+| vs the TARGET ALONE | What did **adding the stop** to this target do? |
+
+These link to First Hit: `mean change vs no exit = share stop first x stop benefit + share target first x target benefit`. Windows with neither exit are unchanged. A group with a share of 0% adds nothing.
+
+Both tabs contain **values calculated by the script**, not formulas. There is no data tab listing each window for each pair, so a cell cannot be traced inside Excel.
+
 ---
 
 ## 5. Using the results
@@ -586,9 +674,38 @@ The target "wins" more often than it loses, yet **lowers the average**, because 
 - In a market that mostly rose over the sample, holding has an advantage in these results; in one that often reversed, selling does. Neither shows what comes next.
 - Cash earns 0%. Interest or reinvesting after an early sale could change the comparison; check **days left**. Costs and taxes could change it too.
 - Trying many targets and keeping the best one fits chance patterns. There is no walk-forward or bootstrap test for targets yet.
-- **Do not add stop and target results together.** With both, the one reached first decides the outcome, which is not tested.
+- **Do not add stop and target results together.** With both, the one reached first decides the outcome. See [5.5](#55-combine-a-stop-and-a-target).
 
-### 5.5 Position size
+### 5.5 Combine a stop and a target
+
+Decide your goal and loss limit **before** looking at the grids.
+
+| Step | Where | Question |
+|---|---|---|
+| 1 | The stop and target tabs | Which individual levels are worth considering, and why? |
+| 2 | First Hit, part 1 | How often would each exit act? Is a pair mostly one exit with the other rarely used? |
+| 3 | First Hit, parts 2a and 2b | After each first exit, did selling beat holding? How many separate episodes support it? |
+| 4 | Stop-Target Analysis, results grids | Compare the pair with **no exit, the stop alone and the target alone** |
+| 5 | Stop-Target Analysis, Mean / CVaR halves | Do neighboring pairs look similar, in **both** halves? |
+
+**Worked example (made-up numbers).** For one pair, the stop is first in 30% of windows with a stop benefit of **+4** points, and the target is first in 50% with a target benefit of **-6** points. Neither is hit in 20%.
+
+`mean change vs no exit = 30% x 4 + 50% x -6 = 1.2 - 3.0 = -1.8 points`
+
+The stop raised the mean in the windows it ended, but the target lowered it by more. The pair could still have smaller losses, so check CVaR and % ending with a loss.
+
+| Pattern | What it means |
+|---|---|
+| Pair beats no exit but not the stop alone (or the target alone) | The second exit added nothing on that measure |
+| Many stop-first windows later reached the target | The stop often removed an opportunity to reach it. Compare the held returns too |
+| Many target-first windows later triggered the stop | Reversals after the target were common. Compare the held returns too |
+| One strong cell among weak neighbors | Likely chance. Do not choose it on that basis |
+| Neighboring cells identical | The extra level was rarely or never reached, or did not change which exit came first |
+| Strong in one half only | The result depends on the period |
+
+**Many pairs are tried.** With 12 stops and 12 targets there are 144 pairs for each stop type, and the best one will look better than it should. The stop lab does **not** test pairs: there is no walk-forward, bootstrap or slippage test for them.
+
+### 5.6 Position size
 
 `position value = money you are prepared to lose / assumed loss if stopped`
 
@@ -606,7 +723,7 @@ Edit these near the top of `risk_distribution.py`, save, and run again.
 | `HOLDING_MONTHS` | `[1, 3, 6, 12, 24, 36, 60, 120]` | Holding periods, as positive whole months |
 | `STOP_MONTHS` | `12` | Holding period for stop and target analysis; must also be in `HOLDING_MONTHS` |
 | `STOP_LEVELS` | `[0.05, ... 0.70]` | Stop distances as decimals (`0.10` = 10%), for the loss, "being down" and drawdown rows on Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Stop Analysis and the stop testing lab |
-| `TARGET_LEVELS` | `[0.05, ... 2.00]` | Target gains above entry as decimals (`1.00` = 100%), for the three target tabs and Target Data. Any value above 0; sorted, repeats removed |
+| `TARGET_LEVELS` | `[0.05, ... 2.00]` | Target gains above entry as decimals (`1.00` = 100%), for the target tabs, First Hit and Stop-Target Analysis. Any value above 0; sorted, repeats removed |
 | `MA_FILTER` | `"all"` | Entry filter: `"all"`, `"above"` or `"below"` ([section 3.9](#39-moving-average-entry-filter)) |
 | `MA_PERIOD` | `200` | Moving average length in trading days; used by `above` and `below` |
 | `HIST_BINS` | `30` | Approximate number of histogram bins |
@@ -629,6 +746,7 @@ The 95% and 99% tail levels on Risk Summary are set inside the `build` function.
 | Returns, annualized returns, lowest and highest vs entry, gain given back | Which start row each window uses |
 | Risk Summary statistics | Maximum drawdown values |
 | Stop Analysis and After the Hit summaries of Stop Data and Data | Stopped and target results, hit flags, days and separate hit episodes |
+| | Everything on First Hit and Stop-Target Analysis |
 | Histogram counts and frequencies | Which windows appear on Worst Periods |
 | | Formula date ranges, the half-sample split and descriptive text |
 
@@ -647,7 +765,7 @@ Blue text marks stored values, such as prices, bin settings and script-calculate
 - **Not included.** Inflation, taxes, fees, trading costs and currency conversion. Any effects already built into the price series remain.
 - **Data quality.** Yahoo data can contain errors and can be revised. Save the workbook and, if you need to reproduce it, the source prices in a CSV.
 - **One investment per run.** No portfolio, benchmark or multi-asset analysis.
-- **Targets.** Only single, fixed targets without stops, based on daily closes. No bootstrap or walk-forward test.
+- **Targets and pairs.** One fixed target, alone or with one stop, based on daily closes. No trailing or partial targets, and no bootstrap or walk-forward test.
 - **Stop testing.** Real orders may fill differently. Trying many stops can pick one that fitted past chance patterns.
 
 ---
@@ -662,7 +780,7 @@ Blue text marks stored values, such as prices, bin settings and script-calculate
 | `Need at least ~300 daily prices` | Provide a longer daily history and check for invalid prices |
 | A holding period is missing | The history gives fewer than 60 windows for it |
 | Only the lab tabs are missing | Check that the lab is on: `RUN_STOP_LAB = True` or `--stop-lab` |
-| Target Analysis or Target Data is missing | Same cause as missing stop tabs |
+| Target Analysis, Target Data, First Hit or Stop-Target Analysis is missing | Same cause as missing stop tabs |
 | Stop tabs are missing | Check that `STOP_MONTHS` is in `HOLDING_MONTHS` and has enough history |
 | Cannot save the file | Close the workbook in Excel, or use a different `--out` name |
 | Slow or large workbook | Remove some holding periods or stop levels, or use a shorter history |
@@ -680,6 +798,7 @@ Blue text marks stored values, such as prices, bin settings and script-calculate
 - **MA filter:** with the filter set to `all`, a run with the stop lab on and 5 resamples matched the previous code in every cell. For 200-day `above` and `below` and 50-day `above`, selected Risk Summary measures and the entry flags matched a separate calculation, as did sampled 10% stop results. Sampled bootstrap draws tested only qualifying entries. Other filtered outputs were not independently recalculated.
 - **MAE, Drawdown, After the Hit and Stop Analysis redesign:** on simulated prices with all entries, rising prices, and 200-day `above` and `below`, the new After the Hit figures and the shares by outcome matched a separate calculation, and the link between stop benefit and mean change held. Retained Stop Analysis values matched the previous version.
 - **Target tabs:** on simulated prices with all entries, rising prices, falling prices, and 200-day `above` and `below`, MFE Analysis, After the Target and Target Analysis matched a separate calculation, as did the link between mean change and benefit. Existing tabs other than Data and Notes were unchanged, and the earlier Data cells kept their contents.
+- **First Hit and Stop-Target Analysis:** on simulated prices with all entries (stop lab on), rising prices, falling prices, and 200-day `above` and `below`, every grid cell for all pairs matched a separate day-by-day calculation, as did the link between mean change and the two benefits. The stop-alone and target-alone cells matched the Excel formulas on Stop Analysis and Target Analysis, recalculated in LibreOffice. Existing tabs other than Notes were unchanged. In the test environment, a run with the lab off on 6,500 simulated prices took about 26 seconds.
 - A run with 1,000 resamples on about 8,800 simulated prices took about 2.5 minutes in the 2-CPU test environment.
 - Selected layouts and charts were checked visually in LibreOffice. The workbook has **not** been tested in Microsoft Excel.
 - Very long histories, such as `^GSPC`, have not been tested for speed or file size.
@@ -826,7 +945,7 @@ Intraday triggers (daily highs and lows), opening-gap fills, re-entry rules, pro
 1. The command line is read, and `load_prices` returns a daily price series.
 2. `build` finds the start row of every window, for each holding period, and applies the entry filter.
 3. It writes **Data**, then the summary, analysis, chart and notes tabs.
-4. It runs the stop tabs, then (if on) the stop lab, then the target tabs, and saves the workbook.
+4. It runs the stop tabs, then (if on) the stop lab, the target tabs and the stop-target tabs, and saves the workbook.
 
 Tabs are not created in their final order. Each function inserts its tab at a chosen position.
 
@@ -850,12 +969,17 @@ Tabs are not created in their final order. Each function inserts its tab at a ch
 | `add_mfe_analysis` | MFE Analysis |
 | `add_target_analysis` | Target Analysis and Target Data |
 | `add_after_target` | After the Target |
+| `first_exits` | For each window, the first day each stop and target level triggers |
+| `pair_stats` | All figures for one stop and target pair |
+| `result_stats` | Mean, median, losses, 5th percentile, CVaR and Mean / CVaR for a set of results |
+| `put_grid`, `contents` | Write a stop-by-target grid and the list of links |
+| `add_stop_target` | First Hit and Stop-Target Analysis |
 | `build` | Assembles the workbook, including Risk Summary, Data, Distribution, Worst Periods and Notes |
 | `add_stop_lab` (in `stop_lab.py`) | All stop lab tabs |
 
 ### 12.5 How cells are written
 
-- **Formulas or values.** Most statistics are Excel formulas. Values that need a path through each window are calculated in Python and shown in **blue**: max drawdown, stop results, target results and counts of separate episodes.
+- **Formulas or values.** Most statistics are Excel formulas. Values that need a path through each window are calculated in Python and shown in **blue**: max drawdown, stop results, target results, counts of separate episodes, and everything on First Hit and Stop-Target Analysis.
 - **`put`, `header`, `widths`, `band`, `stat_cell`** write and format cells.
 - **`rng(h, m)`** is the Data range for holding period `h`: `m` = 0 return, 1 annualized, 2 lowest vs entry, 3 max drawdown.
 - **`up_rng(h, m)`** is the same for `m` = 0 highest vs entry, 1 gain given back.
@@ -878,7 +1002,7 @@ Formulas depend on these positions, so change them with care.
 |---|---|
 | Stop and fall levels | `STOP_LEVELS` |
 | Target levels | `TARGET_LEVELS` |
-| Stop or target rule | `stopped_returns` or `target_results`. Update the sheet text and this README too. The stop lab has its **own** stop calculation, `run_stops` |
+| Stop or target rule | `stopped_returns` or `target_results`, **and** `first_exits` and `pair_stats`, which apply the same rules to pairs. Update the sheet text and this README too. The stop lab has its **own** stop calculation, `run_stops` |
 | A Risk Summary row | The `sections` list in `build` |
 | A new column on an analysis tab | Its `add_...` function. Check formulas that refer to other columns by letter |
 
