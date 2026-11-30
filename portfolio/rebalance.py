@@ -7,17 +7,17 @@ import pandas as pd
 # ==================================================================
 
 PORTFOLIO_CURRENCY = "CAD"
-CASH_AVAILABLE = 3000
-TRADE_MODE = "BUY"
+CASH_AVAILABLE = 38         # Cash available in portfolio currency
+TRADE_MODE = "BOTH"         # BUY, SELL, BOTH       
 
-CURRENT_HOLDINGS = {
+CURRENT_HOLDINGS = {        # Number of shares
     "ANT": 67,
     "COPX": 91,
     "NVDA": 57,
     "URA": 192,
 }
 
-TARGET_WEIGHTS = {
+TARGET_WEIGHTS = {          # Target weights in percentages
     "ANT": 25,
     "COPX": 25,
     "NVDA": 25,
