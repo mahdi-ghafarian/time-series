@@ -1,6 +1,6 @@
 # Holding-Period Risk Analyzer
 
-`risk_distribution.py` takes the daily price history of one investment and writes a single Excel workbook describing its **historical holding-period risk**.
+`risk_distribution.py` takes the daily price history of one investment and writes a single Excel workbook describing its **historical holding-period risk**, with reports to help assess stops and profit targets.
 
 ## Contents
 
@@ -15,6 +15,7 @@
 9. [Troubleshooting](#9-troubleshooting)
 10. [Testing status](#10-testing-status)
 11. [Stop testing lab](#11-stop-testing-lab)
+12. [How the code works](#12-how-the-code-works)
 
 ---
 
@@ -28,8 +29,9 @@ To quantify the risk of holding an investment for a set period, using every avai
 - When did the worst periods occur?
 - After a fall of a given size, how did windows end, and how did holding compare with exiting?
 - How would a fixed or trailing stop have changed the 1-year results?
+- How high did prices go, and would selling at a target have beaten holding?
 
-The results describe the past. They are **not forecasts**, and the program does not recommend an investment or a stop.
+The results describe the past. They are **not forecasts**, and the program does not recommend an investment, a stop or a target.
 
 Holding periods by default: **1M, 3M, 6M, 1Y, 2Y, 3Y, 5Y, 10Y**.
 
@@ -55,7 +57,7 @@ Open a terminal in the folder that contains the script.
 
 | Task | Command |
 |---|---|
-| Default ticker (QQQ) | `python risk_distribution.py` |
+| Default ticker (`TICKER`, currently NVDA) | `python risk_distribution.py` |
 | Another ticker | `python risk_distribution.py --ticker QQQ` |
 | An index | `python risk_distribution.py --ticker "^GSPC"` |
 | Your own price file | `python risk_distribution.py --csv prices.csv` |
@@ -209,7 +211,7 @@ Controls which windows are tested, based on the price **on the day the window st
 - The average is a **simple** moving average of the last `MA_PERIOD` **trading days**, including the start day's close. It uses no later prices. The test assumes you can still enter at that same close. In practice, a signal confirmed at the close may only be traded later.
 - The condition is checked **only at entry**. The price may cross the average during the window. Crossing does not end a window or trigger a stop.
 - The first `MA_PERIOD - 1` days have no full average, so they are excluded in `above` and `below`. These two modes together cover every window that starts after that point.
-- The filter applies to all holding periods and to Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Distribution, Worst Periods, Stop Analysis and the stop testing lab. "Full history" and "all windows" then mean all **qualifying** windows.
+- The filter applies to all holding periods and to Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Distribution, Worst Periods, Stop Analysis, MFE Analysis, After the Target, Target Analysis and the stop testing lab. "Full history" and "all windows" then mean all **qualifying** windows.
 - A holding period needs at least 60 qualifying windows. The stop lab needs at least 750 after its volatility warm-up. Otherwise they are left out. With fewer windows, some decades may not be eligible, and the walk-forward test may have fewer years or not run.
 - **Approx. non-overlapping periods** becomes a count of qualifying windows that do not overlap, because dividing the date span by the holding period would overstate the evidence.
 - **Bootstrap:** the average is recalculated on each resampled history and only matching start days are tested. A history with fewer than 20 matching starts is redrawn, and the number of redraws is printed. This favors histories with enough matching days. If redraws become too frequent, the bootstrap is skipped. Because it joins blocks of returns, it can break trends, so be especially cautious with filtered bootstrap results.
@@ -217,6 +219,34 @@ Controls which windows are tested, based on the price **on the day the window st
 - The **Data** tab keeps all prices. Non-qualifying windows are blank. Two columns at the far right show the average (a formula) and whether each day qualifies. Which windows are included is fixed when the script runs, so re-run after changing prices or the period.
 
 Differences between `above` and `below` are historical, can come from only a few episodes, and do not show that the average caused them. Trying many periods and keeping the best one can fit chance patterns. Choose the period before looking at results, or check that nearby periods agree.
+
+### 3.10 Target analysis
+
+A **target** (take-profit) sells once a gain is reached. The reports follow the same three questions as for stops. By default, the comparison with selling applies to 1-year windows (`STOP_MONTHS`).
+
+| Term | Definition |
+|---|---|
+| MFE (highest vs entry) | `highest close in window / entry price - 1`. Zero or positive |
+| Gain given back | `MFE - ending return`, in percentage points of the **entry** price. Zero or positive |
+| R (held return) | Return from entry to the **end** of the window without a target |
+| Hit | A daily close is the target or more above entry |
+
+Example with made-up prices **100 → 150 → 90 → 120**: R is **+20%**, MFE **+50%**, given back **30 points**. A 25% target hits at the close of 150 and is recorded as **+25%**.
+
+| Item | Rule |
+|---|---|
+| Trigger | First daily **close** at or above the target |
+| Sale price | **Exactly the target**, so any overshoot is ignored (150 above is recorded as 125) |
+| After the sale | Cash earning 0% to the end of the window. No re-entry |
+| No hit | Held to the end |
+| Not included | Stops, trailing targets, partial sales, costs, taxes, slippage, intraday highs |
+
+**About the sale price.** Counting the sale at the target approximates a resting sell limit order, but it is not a simulation of one. An order would also fill on days where only the intraday high reaches the target, and could fill above the target after a price gap. The rule also records a sale at the target after seeing a higher close, which could not be traded that way. The column **Benefit if sold at trigger close** shows how much the answer changes if the trigger close is used instead. That is a sensitivity check, not a tradable fill.
+
+Because the exit return is always the target:
+
+- **% ending below target** is also the share of hit windows where selling did better.
+- **Target benefit when hit** = `target - mean R of hit windows`.
 
 ---
 
@@ -231,6 +261,11 @@ Differences between `above` and `below` are historical, can come from only a few
 | **Once a level was reached, what happened next?** | After the Hit |
 | How did a stop affect results **across all windows**? | Stop Analysis |
 | Does a stop choice survive harder tests? | The five stop lab tabs |
+| **How high** did prices go, and how much was given back? | MFE Analysis |
+| Once a **target** was reached, was selling better? | After the Target |
+| How did a target affect results across all windows? | Target Analysis |
+
+For targets, read: **MFE Analysis → After the Target → Target Analysis** ([5.4](#54-decide-whether-to-use-a-target)).
 
 For stops, read in this order: **depth → after the hit → effect of the stop → robustness**. Fixed stops go with MAE (fall from entry). Trailing stops go with drawdown (fall from the highest close since entry). Risk Summary repeats a few depth figures as an overview.
 
@@ -248,10 +283,14 @@ For stops, read in this order: **depth → after the hit → effect of the stop 
 | [Stop Periods & Crises](#411-stop-lab-tabs) | Results by decade and without major crises | Stop lab on |
 | [Stop Bootstrap](#411-stop-lab-tabs) | Uncertainty from resampled histories | Stop lab on |
 | [Stop Walk Forward](#411-stop-lab-tabs) | Choosing stops from past data only | Stop lab on |
+| [MFE Analysis](#412-mfe-analysis) | How far prices rose above entry and gain given back | Always |
+| [After the Target](#413-after-the-target) | Holding compared with selling at a target | Always (part 1 needs the stop holding period) |
+| [Target Analysis](#414-target-analysis) | Effect of each target | Stop holding period included |
 | [Distribution](#46-distribution) | Histograms and cumulative frequencies | Always |
 | [Worst Periods](#47-worst-periods) | Worst historical windows and their dates | Always |
 | [Data](#48-data) | Prices and results for every window | Always |
 | [Stop Data](#49-stop-data) | Results of every fixed and trailing stop for every window | Stop holding period included |
+| [Target Data](#415-target-data) | Result of every target for every window | Stop holding period included |
 | [Notes](#410-notes) | Data source, run date and assumptions | Always |
 
 The stop holding period (`STOP_MONTHS`) must be in `HOLDING_MONTHS` and have enough history. The lab also needs to be switched on ([section 11](#11-stop-testing-lab)).
@@ -372,6 +411,8 @@ Each row is a trading date. `Date` and `Adj. price` come first, followed by four
 | `lowest vs entry` | Lowest close relative to the starting price |
 | `max drawdown` | Largest peak-to-trough fall within the window |
 
+At the far right are two more columns per holding period: `highest vs entry` (MFE) and `given back` (highest vs entry minus return).
+
 Cells are blank where there is not enough earlier history. With CSV input, the `Adj. price` column holds whichever price column was used, even if it was not adjusted.
 
 ### 4.9 Stop Data
@@ -398,6 +439,73 @@ These test the `STOP_MONTHS` holding period with fixed, trailing and volatility 
 | Stop Walk Forward | Did choosing from past data work later? | Yearly choices and their later results ([11.7](#117-stop-walk-forward)) |
 
 Some lab columns, such as % stopped, repeat figures from the tabs above so that each lab table can be read on its own. Lab windows start after a volatility warm-up, so figures can differ slightly.
+
+### 4.12 MFE Analysis
+
+**How high did prices go above entry, and how much was given back?** One column per holding period, with no targets applied. It mirrors MAE Analysis.
+
+| Section | Shows | Helps answer |
+|---|---|---|
+| MFE distribution: all windows | Share never above entry, windows, mean, median, the value that 75%, 90%, 95% and 99% of windows did not exceed, largest, standard deviation | What size of rise is typical or rare? |
+| Chance of rising this far | Share of windows that reached each `TARGET_LEVELS` gain | How often would a target be used? |
+| MFE of windows that ended up / flat or down | The same statistics for each group | Did losing windows offer a gain first? |
+| Of each group: share that rose this far | Share of eventual winners, and of losers, that reached each gain | How many losers would a target have turned into gains? How many winners would it have capped or sold early? |
+| Gain given back (all, and by outcome) | Count, mean, median, percentiles and largest | How much of the highest point was usually gone by the end? |
+
+Gain given back is measured from the highest close, which is known only afterwards. **No target can be expected to sell at the high**, so a large figure does not by itself show that a target helps.
+
+### 4.13 After the Target
+
+**Once a window reached a target, was selling better than holding?**
+
+**Part 1** (stop holding period), one row per target:
+
+| Column | Meaning |
+|---|---|
+| Windows hit, % of windows hit | How often the target was reached |
+| Separate hit episodes | Hit windows that do not overlap. A rough guide to the amount of separate evidence |
+| Median days to target | Calendar days from entry to the trigger close |
+| Median days left after it | Calendar days from the trigger close to the window end. This is the time spent in 0% cash |
+| Mean R, Median R, 5th and 95th percentile R | How hit windows ended **if held** |
+| % ending below target (selling helped) | Share of hit windows where holding ended below the target |
+| % ending flat or down | Share of hit windows where the gain was completely lost or worse |
+| Exit return | The target itself |
+| Target benefit when hit | `target - mean R`. **Positive means selling did better on average** |
+| Benefit: 1st half, 2nd half | The same benefit in the earlier and later windows |
+| Benefit if sold at trigger close | `mean trigger-day close return - mean R` (sensitivity check) |
+
+The two median-days columns are separate medians, so they need not add up to the window length.
+
+**Part 2** covers every holding period without a target: windows hit, mean R, median R, % ending below the target, and % ending flat or down.
+
+### 4.14 Target Analysis
+
+**What did each target change across all windows?** The first row is **No target**.
+
+| Column | Meaning |
+|---|---|
+| % windows reaching it | Share of windows where the target was used |
+| Mean return, Median return | Average and middle result with the target |
+| % ending with a loss | Share of all windows below zero |
+| 5th percentile, 95th percentile | Lower and upper ranges. Compare the 95th with No target to see upside given up |
+| 95% CVaR | Average loss in the worst 5%. A negative number means a gain |
+| Worst, Best | Lowest and highest results |
+| Mean change vs no target | Mean with the target minus mean without |
+| Mean / CVaR, and both halves | Mean return per unit of tail loss; "n/a" if CVaR is zero or negative |
+
+A window that hits is recorded at the target, and a window that never hits ends below it. So **Best** can be no higher than the target, and equals it if any window hit.
+
+### 4.15 Target Data
+
+One row per window in the stop holding period: end date, **No target** return, then five columns for each target. Blank cells mean the target was not reached.
+
+| Column | Meaning |
+|---|---|
+| `return` | Result using the target |
+| `hit` | `1` if reached, `0` if not |
+| `trigger close` | Return at the close that triggered the sale |
+| `days to target` | Calendar days from entry to the trigger |
+| `days left` | Calendar days from the trigger to the window end |
 
 ---
 
@@ -435,7 +543,52 @@ Start with **Stop Scorecard** ([section 11](#11-stop-testing-lab)), which applie
 
 Do not pick a stop only because it has the highest Mean / CVaR. If no stop meets your limit, consider a smaller position or a different investment.
 
-### 5.4 Position size
+### 5.4 Decide whether to use a target
+
+The workbook gives **no verdict**, because the choice depends on how you value lost upside against lower risk. Decide what you want from a target **before** looking: a higher average, smaller losses, or more frequent gains.
+
+**Read in this order**
+
+| Step | Where | Question |
+|---|---|---|
+| 1 | MFE Analysis | Is the target reached often enough to matter? How many eventual losers reached it, and how many winners? |
+| 2 | After the Target | Is the benefit positive? How many separate hit episodes support it? |
+| 3 | Target Analysis | How much did the mean change? What happened to the 95th percentile, CVaR and % ending with a loss? |
+| 4 | After the Target and Target Analysis | Does it hold in both halves, at nearby targets and with the other entry filters you chose in advance? |
+
+**Worked example (made-up numbers).** With a 20% target, suppose half of all windows hit it. Of the hit windows, 60% end at +5% if held and 40% end at +60%.
+
+| Measure | Value |
+|---|---|
+| % ending below target | 60%: selling did better **most** of the time |
+| Mean R of hit windows | `0.6 x 5% + 0.4 x 60% = +27%` |
+| Target benefit when hit | `20% - 27% = -7` points |
+| Mean change vs no target | `50% x -7 = -3.5` points |
+
+The target "wins" more often than it loses, yet **lowers the average**, because the missed gains are larger than the saved ones. Separately, a positive mean R (+27%) says nothing by itself: what matters is whether it is above or below the target.
+
+**Interpreting common patterns**
+
+| Pattern | What it means |
+|---|---|
+| Benefit above 0 | Selling raised the average of hit windows, and so of all windows |
+| Benefit below 0, % ending below target above 50% | Many small savings, outweighed by fewer large missed gains |
+| Lower mean but lower CVaR or fewer losses | A trade-off, not automatically good or bad |
+| CVaR unchanged | The worst windows may never have reached the target. A target gives them no protection |
+| Mean / CVaR above No target | With cash at 0%, putting a smaller fixed share into the investment leaves this ratio unchanged. A higher ratio therefore did something that simply investing less would not. Applies only when mean and CVaR are positive, and it is a historical result |
+| Benefit changes sign between halves | The result depends on the period |
+| Large "Benefit if sold at trigger close" gap | The answer is sensitive to the assumed sale price |
+| Few separate episodes | Too little separate evidence to rely on, however many windows hit |
+
+**Cautions**
+
+- The identity `mean change = % of windows hit x benefit when hit` links the two target tabs.
+- In a market that mostly rose over the sample, holding has an advantage in these results; in one that often reversed, selling does. Neither shows what comes next.
+- Cash earns 0%. Interest or reinvesting after an early sale could change the comparison; check **days left**. Costs and taxes could change it too.
+- Trying many targets and keeping the best one fits chance patterns. There is no walk-forward or bootstrap test for targets yet.
+- **Do not add stop and target results together.** With both, the one reached first decides the outcome, which is not tested.
+
+### 5.5 Position size
 
 `position value = money you are prepared to lose / assumed loss if stopped`
 
@@ -449,10 +602,11 @@ Edit these near the top of `risk_distribution.py`, save, and run again.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `TICKER` | `"QQQ"` | Default symbol |
+| `TICKER` | `"NVDA"` | Default symbol |
 | `HOLDING_MONTHS` | `[1, 3, 6, 12, 24, 36, 60, 120]` | Holding periods, as positive whole months |
-| `STOP_MONTHS` | `12` | Holding period for stop analysis; must also be in `HOLDING_MONTHS` |
+| `STOP_MONTHS` | `12` | Holding period for stop and target analysis; must also be in `HOLDING_MONTHS` |
 | `STOP_LEVELS` | `[0.05, ... 0.70]` | Stop distances as decimals (`0.10` = 10%), for the loss, "being down" and drawdown rows on Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Stop Analysis and the stop testing lab |
+| `TARGET_LEVELS` | `[0.05, ... 2.00]` | Target gains above entry as decimals (`1.00` = 100%), for the three target tabs and Target Data. Any value above 0; sorted, repeats removed |
 | `MA_FILTER` | `"all"` | Entry filter: `"all"`, `"above"` or `"below"` ([section 3.9](#39-moving-average-entry-filter)) |
 | `MA_PERIOD` | `200` | Moving average length in trading days; used by `above` and `below` |
 | `HIST_BINS` | `30` | Approximate number of histogram bins |
@@ -472,9 +626,9 @@ The 95% and 99% tail levels on Risk Summary are set inside the `build` function.
 
 | Updates in Excel (formulas) | Fixed until you re-run (set by the script) |
 |---|---|
-| Returns, annualized returns, lowest vs entry | Which start row each window uses |
+| Returns, annualized returns, lowest and highest vs entry, gain given back | Which start row each window uses |
 | Risk Summary statistics | Maximum drawdown values |
-| Stop Analysis and After the Hit summaries of Stop Data and Data | Stopped returns, hit flags and separate hit episodes |
+| Stop Analysis and After the Hit summaries of Stop Data and Data | Stopped and target results, hit flags, days and separate hit episodes |
 | Histogram counts and frequencies | Which windows appear on Worst Periods |
 | | Formula date ranges, the half-sample split and descriptive text |
 
@@ -493,6 +647,7 @@ Blue text marks stored values, such as prices, bin settings and script-calculate
 - **Not included.** Inflation, taxes, fees, trading costs and currency conversion. Any effects already built into the price series remain.
 - **Data quality.** Yahoo data can contain errors and can be revised. Save the workbook and, if you need to reproduce it, the source prices in a CSV.
 - **One investment per run.** No portfolio, benchmark or multi-asset analysis.
+- **Targets.** Only single, fixed targets without stops, based on daily closes. No bootstrap or walk-forward test.
 - **Stop testing.** Real orders may fill differently. Trying many stops can pick one that fitted past chance patterns.
 
 ---
@@ -507,6 +662,7 @@ Blue text marks stored values, such as prices, bin settings and script-calculate
 | `Need at least ~300 daily prices` | Provide a longer daily history and check for invalid prices |
 | A holding period is missing | The history gives fewer than 60 windows for it |
 | Only the lab tabs are missing | Check that the lab is on: `RUN_STOP_LAB = True` or `--stop-lab` |
+| Target Analysis or Target Data is missing | Same cause as missing stop tabs |
 | Stop tabs are missing | Check that `STOP_MONTHS` is in `HOLDING_MONTHS` and has enough history |
 | Cannot save the file | Close the workbook in Excel, or use a different `--out` name |
 | Slow or large workbook | Remove some holding periods or stop levels, or use a shorter history |
@@ -523,10 +679,10 @@ Blue text marks stored values, such as prices, bin settings and script-calculate
 - Formula recalculation in LibreOffice reported no errors. These checks do not cover every value or possible input.
 - **MA filter:** with the filter set to `all`, a run with the stop lab on and 5 resamples matched the previous code in every cell. For 200-day `above` and `below` and 50-day `above`, selected Risk Summary measures and the entry flags matched a separate calculation, as did sampled 10% stop results. Sampled bootstrap draws tested only qualifying entries. Other filtered outputs were not independently recalculated.
 - **MAE, Drawdown, After the Hit and Stop Analysis redesign:** on simulated prices with all entries, rising prices, and 200-day `above` and `below`, the new After the Hit figures and the shares by outcome matched a separate calculation, and the link between stop benefit and mean change held. Retained Stop Analysis values matched the previous version.
+- **Target tabs:** on simulated prices with all entries, rising prices, falling prices, and 200-day `above` and `below`, MFE Analysis, After the Target and Target Analysis matched a separate calculation, as did the link between mean change and benefit. Existing tabs other than Data and Notes were unchanged, and the earlier Data cells kept their contents.
 - A run with 1,000 resamples on about 8,800 simulated prices took about 2.5 minutes in the 2-CPU test environment.
 - Selected layouts and charts were checked visually in LibreOffice. The workbook has **not** been tested in Microsoft Excel.
 - Very long histories, such as `^GSPC`, have not been tested for speed or file size.
-- `SAMPLE_risk_simulated.xlsx` is for layout only. **Do not use its numbers for any investment decision.**
 
 ---
 
@@ -653,3 +809,77 @@ The loss limit, stop ranges and other design choices are yours. If you change th
 ### 11.9 Not included
 
 Intraday triggers (daily highs and lows), opening-gap fills, re-entry rules, profit targets, taxes, commissions, and testing on other investments. Slippage tests do not model any particular price gap or guarantee a maximum loss.
+
+---
+
+## 12. How the code works
+
+### 12.1 Files
+
+| File | Role |
+|---|---|
+| `risk_distribution.py` | Settings, price loading, all window calculations, and every tab outside the stop lab |
+| `stop_lab.py` | The five stop lab tabs, the entry filter (`entry_allowed`, `filter_text`) and its own settings |
+
+### 12.2 Flow
+
+1. The command line is read, and `load_prices` returns a daily price series.
+2. `build` finds the start row of every window, for each holding period, and applies the entry filter.
+3. It writes **Data**, then the summary, analysis, chart and notes tabs.
+4. It runs the stop tabs, then (if on) the stop lab, then the target tabs, and saves the workbook.
+
+Tabs are not created in their final order. Each function inserts its tab at a chosen position.
+
+### 12.3 The key idea: `starts`
+
+`start_positions(dates, months)` returns one number per price row: the row where the window **ending** on that row starts, or `-1` if there is none. `build` keeps these in `starts[months]`, and also sets filtered-out windows to `-1`. A window's prices are `p[s : i + 1]`, from start row `s` to end row `i`, both included. Price row `i` is Excel row `i + 2` on Data.
+
+### 12.4 Main functions
+
+| Function | What it does |
+|---|---|
+| `path_drawdowns` | Largest peak-to-trough fall in each window |
+| `worst_episodes` | Worst windows that do not overlap |
+| `stopped_returns` | Return and hit flag for one fixed or trailing stop |
+| `count_separate` | Counts windows that do not overlap |
+| `check_levels` | Sorts and checks `STOP_LEVELS` |
+| `add_depth_analysis` | MAE Analysis and Drawdown Analysis (wording is in `DEPTH_SHEETS`) |
+| `add_stop_analysis` | Stop Analysis and Stop Data |
+| `add_after_hit` | After the Hit |
+| `target_results` | For one target: return, hit flag, trigger-close return, days to target and days left |
+| `add_mfe_analysis` | MFE Analysis |
+| `add_target_analysis` | Target Analysis and Target Data |
+| `add_after_target` | After the Target |
+| `build` | Assembles the workbook, including Risk Summary, Data, Distribution, Worst Periods and Notes |
+| `add_stop_lab` (in `stop_lab.py`) | All stop lab tabs |
+
+### 12.5 How cells are written
+
+- **Formulas or values.** Most statistics are Excel formulas. Values that need a path through each window are calculated in Python and shown in **blue**: max drawdown, stop results, target results and counts of separate episodes.
+- **`put`, `header`, `widths`, `band`, `stat_cell`** write and format cells.
+- **`rng(h, m)`** is the Data range for holding period `h`: `m` = 0 return, 1 annualized, 2 lowest vs entry, 3 max drawdown.
+- **`up_rng(h, m)`** is the same for `m` = 0 highest vs entry, 1 gain given back.
+- **`at_or_below` / `at_or_above`** build the comparison value for formulas, with a tiny allowance for computer rounding so that a move of exactly the level counts.
+- **Array formulas** (`ArrayFormula`) are used where a median or percentile applies to only some windows. `ISNUMBER` keeps blank rows out.
+
+### 12.6 Column layouts
+
+Formulas depend on these positions, so change them with care.
+
+| Tab | Layout |
+|---|---|
+| Data | Date, price; four columns per holding period; two moving-average columns (filtered runs only); then `highest vs entry` and `given back` per holding period |
+| Stop Data | End date, No stop; then `return`, `hit` per rule: all fixed levels, then all trailing levels |
+| Target Data | End date, No target; then five columns per target ([4.15](#415-target-data)) |
+
+### 12.7 Making changes
+
+| To change | Edit |
+|---|---|
+| Stop and fall levels | `STOP_LEVELS` |
+| Target levels | `TARGET_LEVELS` |
+| Stop or target rule | `stopped_returns` or `target_results`. Update the sheet text and this README too. The stop lab has its **own** stop calculation, `run_stops` |
+| A Risk Summary row | The `sections` list in `build` |
+| A new column on an analysis tab | Its `add_...` function. Check formulas that refer to other columns by letter |
+
+After any change, compare a few results with a separate calculation.
