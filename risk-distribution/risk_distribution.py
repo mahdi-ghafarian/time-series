@@ -24,10 +24,12 @@ from stop_lab import add_stop_lab, entry_allowed, filter_text
 # ---------------- SETTINGS (edit these) ----------------
 TICKER = "NVDA"
 
-# holding period used for the stop analysis
+# holding period used for the stop and target analysis
 STOP_MONTHS = 12 
 # Stop distances and MAE/drawdown levels (0.10 = 10%)
 STOP_LEVELS = [0.05, 0.075, 0.10, 0.125, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60, 0.70]
+# Target (take-profit) gains above entry, as decimals (0.10 = 10%, 1.00 = 100%)
+TARGET_LEVELS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.75, 1.00, 1.50, 2.00]
 # how long each investment is held, in months    
 HOLDING_MONTHS = [1, 3, 6, 12, 24, 36, 60, 120] 
 # approximate number of histogram bars
@@ -483,10 +485,325 @@ def add_stop_analysis(wb, dates, p, sp, ret_letter, levels, subtitle="full histo
     return [hit for _, hit in results]     # same order as the Stop Data columns
 
 
+# ---------------- TARGET (take-profit) analysis ----------------
+# Same three questions as for stops:
+#   MFE Analysis     -> how HIGH did prices go?              (add_mfe_analysis)
+#   After the Target -> once reached, was selling better?    (add_after_target)
+#   Target Analysis  -> what did a target change overall?   (add_target_analysis)
+
+def target_results(dates, p, starts, level):
+    """Sell the first time a daily CLOSE is at/above the target, counting the sale AT the target.
+
+    Returns arrays with one value per end row (NaN where there is no window or no hit):
+      ret    return using the target (= level if hit, otherwise the held return)
+      hit    1 if the target was reached, else 0
+      close  return at the close that triggered the sale (shows the effect of the fill assumption)
+      to     calendar days from entry to that close
+      left   calendar days from that close to the end of the window
+    """
+    n = len(p)
+    ret, close, to, left = (np.full(n, np.nan) for _ in range(4))
+    hit = np.zeros(n, dtype=int)
+    for i, s in enumerate(starts):
+        if s < 0:
+            continue
+        gain = p[s:i + 1] / p[s] - 1
+        reached = np.flatnonzero(gain >= level - 1e-12)
+        if len(reached):
+            j = s + int(reached[0])
+            hit[i], ret[i], close[i] = 1, level, gain[reached[0]]
+            to[i], left[i] = (dates[j] - dates[s]).days, (dates[i] - dates[j]).days
+        else:
+            ret[i] = gain[-1]
+    return ret, hit, close, to, left
+
+
+def at_or_above(level):
+    """Excel criterion value for 'rose by level or more', matching target_results."""
+    return f"{level - 1e-12:.12f}"
+
+
+def band(ws, row, text, last_col):
+    """Shaded section title."""
+    put(ws, row, 1, text, bold=True)
+    for c in range(1, last_col + 1):
+        ws.cell(row, c).fill = PatternFill("solid", fgColor="D9E1F2")
+
+
+def stat_cell(ws, row, col, value, fmt=PCT, array=False, color="000000"):
+    if array:      # needed for IF() over a whole range
+        value = ArrayFormula(f"{get_column_letter(col)}{row}", value)
+    put(ws, row, col, value, fmt, color=color).alignment = Alignment(horizontal="right")
+
+
+def add_mfe_analysis(wb, holds, rng, up_rng, levels, subtitle="full history"):
+    """How far windows ROSE above entry, and how much of that high was gone by the end.
+    rng(h, 0) = held return; up_rng(h, 0) = highest vs entry (MFE); up_rng(h, 1) = given back."""
+    ws = wb.create_sheet("MFE Analysis", wb.sheetnames.index("Distribution"))
+    last_col = len(holds) + 1
+    put(ws, 1, 1, f"Maximum Favorable Excursion (MFE), {subtitle}").font = Font(
+        name="Arial", bold=True, size=14)
+    put(ws, 2, 1, "MFE = highest daily CLOSE during the window / entry price - 1. 0% = never closed "
+        "above entry. No targets applied. Intraday highs are not included.")
+    put(ws, 3, 1, "Gain given back = MFE - ending return, in percentage points of the ENTRY price. "
+        "'75% of windows ... no more than' = that share was at or below the value. Windows overlap.")
+    header(ws, 4, ["Measure"] + [f"Hold {tag(h)}" for h in holds])
+    row = 5
+
+    def section(title):
+        nonlocal row
+        band(ws, row, title, last_col)
+        row += 1
+
+    def line(label, make, fmt=PCT, array=False):
+        nonlocal row
+        put(ws, row, 1, label)
+        for c, h in enumerate(holds, 2):
+            stat_cell(ws, row, c, make(up_rng(h, 0), up_rng(h, 1), rng(h, 0)), fmt, array)
+        row += 1
+
+    def block(name, column, text, op=None):
+        """Count, mean, median, percentiles and maximum of MFE (column 0) or giveback (1),
+        for all windows (op None) or one outcome group."""
+        pick = lambda U, G: (U, G)[column]
+        if op is None:
+            line("Windows", lambda U, G, R: f"=COUNT({pick(U, G)})", "#,##0")
+        else:
+            line("Windows", lambda U, G, R: f'=COUNTIF({R},"{op}")', "#,##0")
+
+        def stat(func, extra=""):
+            def make(U, G, R):
+                X = pick(U, G)
+                if op is None:
+                    return f"={func}({X}{extra})"
+                # ISNUMBER keeps blank rows (dropped by the MA filter) out of both groups
+                return (f'=IF(COUNTIF({R},"{op}")=0,"-",'
+                        f'{func}(IF(ISNUMBER({R}),IF({R}{op},{X})){extra}))')
+            return make
+
+        grouped = op is not None
+        line(f"Mean {name}", stat("AVERAGE"), array=grouped)
+        line(f"Median {name}", stat("MEDIAN"), array=grouped)
+        for q in (75, 90, 95, 99):
+            line(f"{q}% of windows {text} no more than", stat("PERCENTILE", f",{q / 100}"),
+                 array=grouped)
+        line(f"Largest {name}", stat("MAX"), array=grouped)
+
+    section("MFE distribution: all windows")
+    line("Never closed above entry", lambda U, G, R: f'=COUNTIF({U},"<=0.000000000001")/COUNT({U})')
+    block("MFE", 0, "rose")
+    line("Std dev of MFE", lambda U, G, R: f"=STDEV({U})")
+
+    section("Chance of rising this far above entry at some point")
+    for lv in levels:
+        line(f"Rose {lv * 100:g}% or more",
+             lambda U, G, R, lv=lv: f'=COUNTIF({U},">="&{at_or_above(lv)})/COUNT({U})')
+
+    groups = (("ENDED UP", ">0"), ("ENDED FLAT OR DOWN", "<=0"))
+    for group, op in groups:
+        section(f"MFE of windows that {group}")
+        block("MFE", 0, "rose", op)
+    for group, op in groups:
+        section(f"Of windows that {group}: share that rose this far above entry")
+        for lv in levels:
+            line(f"Rose {lv * 100:g}% or more", lambda U, G, R, lv=lv, op=op:
+                 f'=IFERROR(COUNTIFS({U},">="&{at_or_above(lv)},{R},"{op}")/COUNTIF({R},"{op}"),"-")')
+
+    section("Gain given back: all windows")
+    block("given back", 1, "gave back")
+    for group, op in groups:
+        section(f"Gain given back by windows that {group}")
+        block("given back", 1, "gave back", op)
+    widths(ws, [46] + [14] * len(holds))
+    ws.freeze_panes = "B5"
+
+
+def add_target_analysis(wb, dates, p, sp, ret_letter, levels, subtitle="full history"):
+    """Effect of each target across ALL windows (STOP_MONTHS). Also writes Target Data.
+    Returns the per-level results of target_results, in the order of `levels`."""
+    ws = wb.create_sheet("Target Analysis", wb.sheetnames.index("Distribution"))
+    sd = wb.create_sheet("Target Data", wb.sheetnames.index("Notes"))
+    valid = np.flatnonzero(sp >= 0)
+    first, last = 2, len(valid) + 1
+    half = len(valid) // 2
+
+    # Target Data layout: A date, B no target, then 5 columns per level
+    parts = ["return", "hit", "trigger close", "days to target", "days left"]
+    header(sd, 1, ["End date", "No target"] + [f"Target {lv * 100:g}% {x}" for lv in levels for x in parts])
+    results = [target_results(dates, p, sp, lv) for lv in levels]
+    formats = [PCT, "0", PCT, "0", "0"]
+    for k, i in enumerate(valid):
+        r = k + 2
+        put(sd, r, 1, f"=Data!A{i + 2}", "yyyy-mm-dd")
+        put(sd, r, 2, f"=Data!{ret_letter}{i + 2}", PCT)
+        for j, values in enumerate(results):
+            for m, array in enumerate(values):
+                v = array[i]
+                if not np.isnan(v):          # leave "no hit" cells blank
+                    put(sd, r, 3 + 5 * j + m, int(v) if formats[m] == "0" else float(v),
+                        formats[m], color="0000FF")
+    sd.freeze_panes = "C2"
+    widths(sd, [13, 11] + [21] * (5 * len(levels)))
+
+    def col(c, a=first, b=last):
+        L = get_column_letter(c)
+        return f"'Target Data'!${L}${a}:${L}${b}"
+
+    def tail(R):
+        return f'-AVERAGEIF({R},"<="&(SMALL({R},ROUNDUP(COUNT({R})*0.05,0))+1E-12),{R})'
+
+    put(ws, 1, 1, f"Target comparison: {tag(STOP_MONTHS)} holding window, {subtitle}").font = Font(
+        name="Arial", bold=True, size=14)
+    put(ws, 2, 1, "Trigger: first daily CLOSE at or above the target. Sale counted AT the target (any "
+        "overshoot is ignored). Then cash at 0%: no re-entry, costs or taxes. No stop is applied.")
+    put(ws, 3, 1, "What happened in the windows that reached each target: see After the Target.")
+    labels = ["Target", "% windows reaching it", "Mean return", "Median return",
+              "% ending with a loss", "5th percentile", "95th percentile",
+              "95% CVaR (loss; negative = gain)", "Worst", "Best", "Mean change vs no target",
+              "Mean / CVaR", "Mean / CVaR: 1st half", "Mean / CVaR: 2nd half"]
+    fmts = [None] + [PCT] * 10 + ["0.00"] * 3
+    header(ws, 5, labels)
+    ws.row_dimensions[5].height = 45
+    base = 6
+    for k, j in enumerate([None] + list(range(len(levels)))):
+        r = base + k
+        c = 2 if j is None else 3 + 5 * j
+        R = col(c)
+        put(ws, r, 1, "No target" if j is None else levels[j], None if j is None else "0.0%")
+        f = {3: f"=AVERAGE({R})", 4: f"=MEDIAN({R})", 5: f'=COUNTIF({R},"<0")/COUNT({R})',
+             6: f"=PERCENTILE({R},0.05)", 7: f"=PERCENTILE({R},0.95)", 8: f"={tail(R)}",
+             9: f"=MIN({R})", 10: f"=MAX({R})", 11: f"=C{r}-$C${base}",
+             12: f'=IF(H{r}>0,C{r}/H{r},"n/a")'}
+        if j is None:
+            put(ws, r, 2, "-").alignment = Alignment(horizontal="right")
+        else:
+            f[2] = f"=AVERAGE({col(c + 1)})"
+        for q, (a, b) in ((13, (first, first + half - 1)), (14, (first + half, last))):
+            x = col(c, a, b)
+            f[q] = f'=IF({tail(x)}>0,AVERAGE({x})/({tail(x)}),"n/a")'
+        for q, formula in f.items():
+            put(ws, r, q, formula, fmts[q - 1])
+    row = base + len(levels) + 2
+    put(ws, row, 1, f"1st half = windows ending {dates[valid[0]]:%Y-%m-%d} to "
+        f"{dates[valid[half - 1]]:%Y-%m-%d}; 2nd half = the rest. Halves share some price history.")
+    put(ws, row + 1, 1, "Target results are values calculated by the script (blue in Target Data). "
+        "Re-run after changing prices or target levels.")
+    widths(ws, [14] + [15] * 13)
+    ws.freeze_panes = "B6"
+    return results
+
+
+def add_after_target(wb, holds, rng, up_rng, levels, sp, results, subtitle="full history"):
+    """What happened in windows that REACHED a target. R = held return from entry to window end.
+    Part 1 (STOP_MONTHS) compares holding with selling; sp and results are None if unavailable.
+    Part 2 describes holding only, for every holding period."""
+    where = "Target Analysis" if "Target Analysis" in wb.sheetnames else "Distribution"
+    ws = wb.create_sheet("After the Target", wb.sheetnames.index(where))
+    put(ws, 1, 1, f"After the target: was selling better than holding? ({subtitle})").font = Font(
+        name="Arial", bold=True, size=14)
+    put(ws, 2, 1, "R = return from ENTRY to the END of the window if held. A window 'hits' if any "
+        "daily close reached the target. Historical results of overlapping windows, not forecasts.")
+    labels = ["Target", "Windows hit", "% of windows hit", "Separate hit episodes",
+              "Median days to target", "Median days left after it", "Mean R", "Median R",
+              "5th percentile R", "95th percentile R",
+              "% ending below target (selling helped)", "% ending flat or down",
+              "Exit return (the target)", "Target benefit when hit (exit - mean R)",
+              "Benefit: 1st half", "Benefit: 2nd half", "Benefit if sold at trigger close"]
+    groups = [(2, 4, "EVIDENCE"), (5, 6, "TIMING (calendar days)"), (7, 12, "IF HELD"),
+              (13, 13, "IF SOLD"), (14, 17, "DIFFERENCE (positive = selling did better)")]
+    band(ws, 7, f"1. Holding compared with selling at the target: {tag(STOP_MONTHS)} windows",
+         len(labels))
+    if sp is None:
+        put(ws, 8, 1, f"Not available: the {tag(STOP_MONTHS)} holding period is not in this report.")
+        row = 10
+    else:
+        put(ws, 3, 1, "A target raised the MEAN only if benefit is above 0, i.e. mean R of hit windows "
+            "is below the target. A positive mean R, or often ending below the target, does not settle it.")
+        put(ws, 4, 1, "Link to Target Analysis: mean change vs no target = % of windows hit x target "
+            "benefit when hit.")
+        put(ws, 5, 1, "'Benefit if sold at trigger close' = mean trigger-day close return - mean R. It "
+            "shows how much counting the sale exactly at the target matters; it is not a tradable fill.")
+        for a, b, name in groups:
+            header(ws, 8, [name] + [""] * (b - a), col=a)
+            if b > a:
+                ws.merge_cells(start_row=8, start_column=a, end_row=8, end_column=b)
+        header(ws, 9, labels)
+        ws.row_dimensions[9].height = 58
+        count = int((sp >= 0).sum())
+        first, last, half = 2, count + 1, count // 2
+
+        def col(c, a=first, b=last):
+            L = get_column_letter(c)
+            return f"'Target Data'!${L}${a}:${L}${b}"
+
+        row = 10
+        for j, lv in enumerate(levels):
+            c = 3 + 5 * j
+            H, T, D, A, B = col(c + 1), col(c + 2), col(c + 3), col(c + 4), col(2)
+            put(ws, row, 1, lv, "0.0%")
+            stat_cell(ws, row, 2, f"=SUM({H})", "#,##0")
+            stat_cell(ws, row, 3, f"=AVERAGE({H})")
+            stat_cell(ws, row, 4, count_separate(np.where(results[j][1] == 1, sp, -1)), "0",
+                      color="0000FF")
+
+            def when_hit(c_out, formula, fmt=PCT, array=False):
+                stat_cell(ws, row, c_out, f'=IF($B{row}=0,"-",{formula})', fmt, array)
+
+            when_hit(5, f"MEDIAN({D})", "#,##0")         # blank cells (no hit) are ignored
+            when_hit(6, f"MEDIAN({A})", "#,##0")
+            when_hit(7, f"AVERAGEIF({H},1,{B})")
+            when_hit(8, f"MEDIAN(IF({H}=1,{B}))", array=True)
+            when_hit(9, f"PERCENTILE(IF({H}=1,{B}),0.05)", array=True)
+            when_hit(10, f"PERCENTILE(IF({H}=1,{B}),0.95)", array=True)
+            when_hit(11, f'COUNTIFS({H},1,{B},"<"&($A{row}-0.000000001))/$B{row}')
+            when_hit(12, f'COUNTIFS({H},1,{B},"<=0")/$B{row}')
+            when_hit(13, f"$A{row}")
+            when_hit(14, f"M{row}-G{row}")
+            for c_out, (a, b) in ((15, (first, first + half - 1)), (16, (first + half, last))):
+                h, y = col(c + 1, a, b), col(2, a, b)
+                stat_cell(ws, row, c_out, f'=IFERROR($A{row}-AVERAGEIF({h},1,{y}),"-")')
+            when_hit(17, f"AVERAGE({T})-G{row}")
+            row += 1
+        put(ws, row + 1, 1, "1st / 2nd half = the same split of windows by end date as on Target Analysis.")
+        row += 3
+
+    width = len(holds) + 1
+    band(ws, row, "2. If held: every holding period (no target applied)", width)
+    row += 2
+    for stat, text in (("count", "Windows hit"), ("mean", "Mean R"), ("median", "Median R"),
+                       ("below", "% ending below the target"), ("down", "% ending flat or down")):
+        put(ws, row, 1, f"Rose this far above entry: {text}", bold=True)
+        header(ws, row + 1, ["Target"] + [f"Hold {tag(h)}" for h in holds])
+        row += 2
+        for lv in levels:
+            put(ws, row, 1, lv, "0.0%")
+            for c, h in enumerate(holds, 2):
+                U, R, x = up_rng(h, 0), rng(h, 0), at_or_above(lv)
+                hit = f'COUNTIF({U},">="&{x})'
+                if stat == "count":
+                    stat_cell(ws, row, c, f"={hit}", "#,##0")
+                elif stat == "mean":
+                    stat_cell(ws, row, c, f'=IFERROR(AVERAGEIF({U},">="&{x},{R}),"-")')
+                elif stat == "median":
+                    stat_cell(ws, row, c, f'=IF({hit}=0,"-",MEDIAN(IF(ISNUMBER({U}),'
+                                          f'IF({U}>={x},{R}))))', array=True)
+                else:
+                    crit = f'"<"&($A{row}-0.000000001)' if stat == "below" else '"<=0"'
+                    stat_cell(ws, row, c,
+                              f'=IFERROR(COUNTIFS({U},">="&{x},{R},{crit})/{hit},"-")')
+            row += 1
+        row += 1
+    widths(ws, [14] + [15] * max(16, len(holds)))
+    ws.freeze_panes = "B7"
+
+
 def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES,
           run_lab=RUN_STOP_LAB, ma_filter=MA_FILTER, ma_period=MA_PERIOD):
     dates, p = prices.index, prices.values
     levels = check_levels(STOP_LEVELS)
+    targets = sorted(set(TARGET_LEVELS))
+    if not targets or not all(v > 0 for v in targets):
+        raise SystemExit("TARGET_LEVELS must be decimals above 0 (0.10 = 10%).")
     n = len(p)
     last = n + 1
     filtered = ma_filter != "all"
@@ -553,6 +870,25 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
             put(data, r, c + 1, "Yes" if allowed[i] else "No", color="0000FF")
         for k in (c, c + 1):
             data.column_dimensions[get_column_letter(k)].width = 24
+
+    # Highest vs entry (MFE) and gain given back: also at the far right, after any MA columns
+    up_first = 3 + 4 * len(holds) + (2 if filtered else 0)
+    header(data, 1, [f"{tag(h)} {b}" for h in holds for b in ("highest vs entry", "given back")],
+           col=up_first)
+    up_cols = {h: [get_column_letter(up_first + 2 * k + m) for m in range(2)]
+               for k, h in enumerate(holds)}
+    for k, h in enumerate(holds):
+        for i in np.flatnonzero(starts[h] >= 0):
+            r, s, c = i + 2, starts[h][i], up_first + 2 * k
+            put(data, r, c, f"=MAX(B{s + 2}:B{r})/B{s + 2}-1", PCT)
+            put(data, r, c + 1, f"={up_cols[h][0]}{r}-{cols[h][0]}{r}", PCT)
+        for letter in up_cols[h]:
+            data.column_dimensions[letter].width = 21
+
+    def up_rng(h, m):
+        """Data range: m = 0 highest vs entry, 1 gain given back."""
+        first = int(np.argmax(starts[h] >= 0)) + 2
+        return f"Data!${up_cols[h][m]}${first}:${up_cols[h][m]}${last}"
 
     def rng(h, m):
         first = int(np.argmax(starts[h] >= 0)) + 2
@@ -726,6 +1062,13 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
                      "'Full history' and 'all windows' elsewhere mean all QUALIFYING windows. "
                      "'Approx. non-overlapping periods' is a count of qualifying windows that do not overlap. "
                      "Changing prices needs a re-run."))
+    info += [
+        ("Highest vs entry", "Highest daily close in the window relative to the starting price (MFE). "
+                             "Given back = highest vs entry - ending return."),
+        ("Targets", "Triggered by the first daily close at or above the target; the sale is counted at "
+                    "the target itself. This only approximates a sell limit order: intraday highs and "
+                    "price gaps are not modelled. Cash then earns 0%. No stop, re-entry, costs or taxes."),
+    ]
     header(notes, 1, ["Item", "Detail"])
     for i, (a, b) in enumerate(info, 2):
         put(notes, i, 1, a, bold=True)
@@ -743,6 +1086,14 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
                          levels, levels, ma_filter, ma_period)
         else:
             print("Stop testing lab: OFF (use --stop-lab to run it)")
+
+    # Target tabs go after all stop tabs, just before Distribution
+    add_mfe_analysis(wb, holds, rng, up_rng, targets, subtitle)
+    results = None
+    if STOP_MONTHS in holds:
+        results = add_target_analysis(wb, dates, p, starts[STOP_MONTHS], cols[STOP_MONTHS][0],
+                                      targets, subtitle)
+    add_after_target(wb, holds, rng, up_rng, targets, starts.get(STOP_MONTHS), results, subtitle)
 
     for ws in wb.worksheets:
         ws.page_setup.orientation = "landscape"
