@@ -797,6 +797,241 @@ def add_after_target(wb, holds, rng, up_rng, levels, sp, results, subtitle="full
     ws.freeze_panes = "B7"
 
 
+# ---------------- STOP + TARGET together ----------------
+#   First Hit            -> which came first, and was selling then better than holding?
+#   Stop-Target Analysis -> what did each pair change overall?
+# Both are grids (stops down, targets across). All numbers are calculated here, not by Excel.
+
+def first_exits(dates, p, starts, stops, targets):
+    """For each window and level, the day of the FIRST close that triggers it.
+
+    Same rules as stopped_returns and target_results. Offsets count trading days from the window
+    start; a value equal to the window's last offset + 1 means 'never triggered'.
+    Returns a dict of arrays with one row per window (windows in end-date order)."""
+    ends = np.flatnonzero(starts >= 0)
+    first = starts[ends]
+    size = ends - first + 1
+    n = len(ends)
+    out = {"ends": ends, "start": first, "size": size, "held": p[ends] / p[first] - 1}
+    for key, levels in (("fixed", stops), ("trail", stops), ("target", targets)):
+        out[key] = np.empty((n, len(levels)), dtype=int)
+    cuts = np.asarray(stops) - 1e-12
+    rises = np.asarray(targets) - 1e-12
+    for k, (s, i) in enumerate(zip(first, ends)):
+        w = p[s:i + 1]
+        gain = w / w[0] - 1
+        # The running worst (or best) value only moves one way, so the first crossing can be searched
+        out["fixed"][k] = np.searchsorted(-np.minimum.accumulate(gain), cuts)
+        trail = w / np.maximum.accumulate(w) - 1
+        out["trail"][k] = np.searchsorted(-np.minimum.accumulate(trail), cuts)
+        out["target"][k] = np.searchsorted(np.maximum.accumulate(gain), rises)
+    return out
+
+
+def result_stats(x):
+    """Mean, median, % losing, 5th percentile, CVaR and Mean/CVaR, defined as on Target Analysis."""
+    def tail(v):
+        k = math.ceil(len(v) * 0.05)
+        return -v[v <= np.partition(v, k - 1)[k - 1] + 1e-12].mean()
+
+    def ratio(v):
+        t = tail(v)
+        return v.mean() / t if t > 0 else "n/a"
+
+    half = len(x) // 2
+    return {"mean": x.mean(), "median": np.median(x), "loss": np.mean(x < 0),
+            "p5": np.percentile(x, 5), "cvar": tail(x), "ratio": ratio(x),
+            "ratio1": ratio(x[:half]), "ratio2": ratio(x[half:])}
+
+
+def pair_stats(dates, p, ex, stop_key, a, level, b):
+    """Statistics for one stop (column a of ex[stop_key]) with one target (column b)."""
+    ends, start, size, held = ex["ends"], ex["start"], ex["size"], ex["held"]
+    js, jt = ex[stop_key][:, a], ex["target"][:, b]
+    # One close cannot trigger both: a first close at the target is above entry and a new high
+    stop_first = js < jt
+    target_first = jt < js
+    day_s = start + np.minimum(js, size - 1)
+    day_t = start + np.minimum(jt, size - 1)
+    sale_s = p[day_s] / p[start] - 1                 # stop: sold at the triggering close
+    result = np.where(stop_first, sale_s, np.where(target_first, level, held))
+    out = result_stats(result)
+    out["p_stop"] = stop_first.mean()
+    out["p_target"] = target_first.mean()
+    out["p_neither"] = 1 - out["p_stop"] - out["p_target"]
+    for key, mask, day in (("s", stop_first, day_s), ("t", target_first, day_t)):
+        by_row = np.full(len(p), -1)                  # count_separate wants one start per price row
+        by_row[ends[mask]] = start[mask]
+        out[f"sep_{key}"] = count_separate(by_row)
+        out[f"days_{key}"] = (float(np.median((dates[day[mask]] - dates[start[mask]]).days))
+                              if mask.any() else "-")
+
+    def among(mask, values):
+        return values[mask].mean() if mask.any() else "-"
+
+    # What happened later, had the first exit been ignored (an index below size means it triggered)
+    out["s_later"] = among(stop_first, (jt < size).astype(float))
+    out["s_sale"] = among(stop_first, sale_s)
+    out["s_held"] = among(stop_first, held)
+    out["s_benefit"] = among(stop_first, sale_s - held)
+    out["s_better"] = among(stop_first, (held < sale_s - 1e-9).astype(float))
+    out["t_later"] = among(target_first, (js < size).astype(float))
+    out["t_held"] = among(target_first, held)
+    out["t_benefit"] = among(target_first, level - held)
+    out["t_better"] = among(target_first, (held < level - 1e-9).astype(float))
+    return out
+
+
+def put_grid(ws, row, title, row_items, col_items, value, fmt=PCT):
+    """One labelled grid: stops down the side, targets across. None stands for 'no stop/target'.
+    Returns the first free row after it."""
+    put(ws, row, 1, title, bold=True)
+    header(ws, row + 1, ["Stop \u2193   Target \u2192"] + [
+        "No target" if t is None else f"{t * 100:g}%" for t in col_items])
+    for k, a in enumerate(row_items):
+        r = row + 2 + k
+        put(ws, r, 1, "No stop" if a is None else a, None if a is None else "0.0%", bold=True)
+        for q, b in enumerate(col_items):
+            v = value(a, b)
+            if not isinstance(v, str):
+                v = float(v)                  # medians of days can end in .5
+            put(ws, r, 2 + q, v, fmt, color="0000FF").alignment = Alignment(horizontal="right")
+    return row + len(row_items) + 3
+
+
+def contents(ws, row, entries):
+    """Clickable list of the grids on a long sheet."""
+    for k, (text, target_row) in enumerate(entries):
+        cell = put(ws, row + k, 1, f"{text}  (row {target_row})")
+        cell.hyperlink = f"#'{ws.title}'!A{target_row}"
+        cell.font = Font(name="Arial", color="0563C1", underline="single")
+
+
+def add_stop_target(wb, dates, p, sp, stops, targets, subtitle="full history"):
+    """Writes First Hit and Stop-Target Analysis for the STOP_MONTHS holding period."""
+    first_ws = wb.create_sheet("First Hit", wb.sheetnames.index("Distribution"))
+    both_ws = wb.create_sheet("Stop-Target Analysis", wb.sheetnames.index("Distribution"))
+    ex = first_exits(dates, p, sp, stops, targets)
+    n = len(ex["ends"])
+    ns, nt = len(stops), len(targets)
+    kinds = [("fixed", "FIXED stop (distance below entry price)"),
+             ("trail", "TRAILING stop (distance below highest close since entry)")]
+    stats = {(key, a, b): pair_stats(dates, p, ex, key, i, b, j)
+             for key, _ in kinds for i, a in enumerate(stops)
+             for j, b in enumerate(targets)}
+
+    # Reference results: no exit, each stop alone, each target alone
+    held = ex["held"]
+    alone_target = {b: result_stats(np.where(ex["target"][:, j] < ex["size"], b, held))
+                    for j, b in enumerate(targets)}
+    none_none = result_stats(held)
+    alone_stop = {}
+    for key, _ in kinds:
+        for i, a in enumerate(stops):
+            js = ex[key][:, i]
+            sale = p[ex["start"] + np.minimum(js, ex["size"] - 1)] / p[ex["start"]] - 1
+            alone_stop[key, a] = result_stats(np.where(js < ex["size"], sale, held))
+
+    def combined(key, a, b):
+        if a is None:
+            return none_none if b is None else alone_target[b]
+        return alone_stop[key, a] if b is None else stats[key, a, b]
+
+    # ---- First Hit ----
+    first_grids = [
+        ("1. Which came first?", [
+            ("% of windows: STOP first", "p_stop", PCT),
+            ("% of windows: TARGET first", "p_target", PCT),
+            ("% of windows: NEITHER hit", "p_neither", PCT),
+            ("Separate episodes: stop first", "sep_s", "#,##0"),
+            ("Separate episodes: target first", "sep_t", "#,##0"),
+            ("Median calendar days to the stop, when stop first", "days_s", "#,##0.0"),
+            ("Median calendar days to the target, when target first", "days_t", "#,##0.0")]),
+        ("2a. When the STOP came first", [
+            ("% that later reached the target (if not sold)", "s_later", PCT),
+            ("Mean return from selling at the stop", "s_sale", PCT),
+            ("Mean return if held to the end: stop-first windows", "s_held", PCT),
+            ("Stop benefit (sale - held; positive = selling did better)", "s_benefit", PCT),
+            ("% of stop-first windows where selling did better", "s_better", PCT)]),
+        ("2b. When the TARGET came first", [
+            ("% that later triggered the stop (if not sold)", "t_later", PCT),
+            ("Mean return if held to the end: target-first windows", "t_held", PCT),
+            ("Target benefit (target - held; positive = selling did better)", "t_benefit", PCT),
+            ("% of target-first windows where selling did better", "t_better", PCT)])]
+
+    ws = first_ws
+    put(ws, 1, 1, f"Which was hit first? {tag(STOP_MONTHS)} windows ({n:,}), {subtitle}").font = Font(
+        name="Arial", bold=True, size=14)
+    notes_ = [
+        "First exit wins, using daily CLOSES. Stop: sold at the triggering close. Target: sale counted "
+        "AT the target. Then cash at 0%: no re-entry, costs or slippage.",
+        "'Held' = return from entry to the end of the window with no stop or target. 'Later' = after "
+        "the first exit, had you not sold.",
+        "'-' = no window in that group. Check separate episodes before relying on a cell. All numbers "
+        "are calculated by the script (blue): re-run after changes."]
+    for k, text in enumerate(notes_):
+        put(ws, 2 + k, 1, text)
+    entries, blocks = [], []
+    row = 7 + len(kinds) * len(first_grids)          # leave room for the contents list
+    for key, kind_title in kinds:
+        band(ws, row, kind_title, nt + 1)
+        row += 2
+        for section, grids in first_grids:
+            entries.append((f"{kind_title.split(' stop')[0]} stop: {section}", row))
+            put(ws, row, 1, section, bold=True).font = Font(name="Arial", bold=True, size=12)
+            row += 1
+            for title, field, fmt in grids:
+                row = put_grid(ws, row, title, stops, targets,
+                               lambda a, b: stats[key, a, b][field], fmt)
+    contents(ws, 6, entries)
+    widths(ws, [24] + [11] * nt)
+    ws.freeze_panes = "B5"
+
+    # ---- Stop-Target Analysis ----
+    ws = both_ws
+    put(ws, 1, 1, f"Stop and target together: {tag(STOP_MONTHS)} windows ({n:,}), {subtitle}").font = Font(
+        name="Arial", bold=True, size=14)
+    notes_ = [
+        "In each results grid the 'No stop' ROW is the target alone, the 'No target' COLUMN is the stop "
+        "alone, and their shared corner is no exit (held).",
+        "Compare a pair with those three. Look for groups of neighboring cells that hold in both halves, "
+        "not one best cell: many pairs are tried, so some will look good by chance.",
+        f"1st half = windows ending {dates[ex['ends'][0]]:%Y-%m-%d} to "
+        f"{dates[ex['ends'][n // 2 - 1]]:%Y-%m-%d}; 2nd half = the rest. Halves share some price history.",
+        "Mean change vs no exit = % stop first x stop benefit + % target first x target benefit "
+        "(from First Hit).",
+        "All numbers are calculated by the script (blue): re-run after changes."]
+    for k, text in enumerate(notes_):
+        put(ws, 2 + k, 1, text)
+    result_grids = [("Mean return", "mean", PCT), ("Median return", "median", PCT),
+                    ("% ending with a loss", "loss", PCT), ("5th percentile", "p5", PCT),
+                    ("95% CVaR (loss; negative = gain)", "cvar", PCT),
+                    ("Mean / CVaR", "ratio", "0.00"), ("Mean / CVaR: 1st half", "ratio1", "0.00"),
+                    ("Mean / CVaR: 2nd half", "ratio2", "0.00")]
+    changes = [("Mean change vs NO EXIT", lambda key, a, b: none_none),
+               ("Mean change vs the STOP ALONE (what adding the target did)",
+                lambda key, a, b: alone_stop[key, a]),
+               ("Mean change vs the TARGET ALONE (what adding the stop did)",
+                lambda key, a, b: alone_target[b])]
+    entries = []
+    row = 9 + len(kinds) * (len(result_grids) + len(changes))
+    for key, kind_title in kinds:
+        band(ws, row, kind_title, nt + 2)
+        row += 2
+        short = f"{kind_title.split(' stop')[0]} stop: "
+        for title, field, fmt in result_grids:
+            entries.append((short + title, row))
+            row = put_grid(ws, row, title, [None] + stops, [None] + targets,
+                           lambda a, b: combined(key, a, b)[field], fmt)
+        for title, base in changes:
+            entries.append((short + title, row))
+            row = put_grid(ws, row, title, stops, targets,
+                           lambda a, b: stats[key, a, b]["mean"] - base(key, a, b)["mean"])
+    contents(ws, 8, entries)
+    widths(ws, [24] + [11] * (nt + 1))
+    ws.freeze_panes = "B7"
+
+
 def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES,
           run_lab=RUN_STOP_LAB, ma_filter=MA_FILTER, ma_period=MA_PERIOD):
     dates, p = prices.index, prices.values
@@ -1068,6 +1303,9 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
         ("Targets", "Triggered by the first daily close at or above the target; the sale is counted at "
                     "the target itself. This only approximates a sell limit order: intraday highs and "
                     "price gaps are not modelled. Cash then earns 0%. No stop, re-entry, costs or taxes."),
+        ("Stop + target", "First Hit and Stop-Target Analysis: whichever triggers first ends the "
+                          "investment. The stop sells at its triggering close; the target sale is "
+                          "counted at the target. Then cash at 0%. Values calculated by the script."),
     ]
     header(notes, 1, ["Item", "Detail"])
     for i, (a, b) in enumerate(info, 2):
@@ -1094,6 +1332,8 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
         results = add_target_analysis(wb, dates, p, starts[STOP_MONTHS], cols[STOP_MONTHS][0],
                                       targets, subtitle)
     add_after_target(wb, holds, rng, up_rng, targets, starts.get(STOP_MONTHS), results, subtitle)
+    if STOP_MONTHS in holds:
+        add_stop_target(wb, dates, p, starts[STOP_MONTHS], levels, targets, subtitle)
 
     for ws in wb.worksheets:
         ws.page_setup.orientation = "landscape"
