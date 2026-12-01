@@ -223,22 +223,18 @@ def summarize_thresholds(
         recovered = reached.loc[reached["Status"] == "Recovered"]
         records.append(
             {
-                "Decline of at least": f"{threshold}%",
+                "Decline ≥": f"{threshold}%",
                 "Episodes": len(reached),
-                "Years of data per episode": (
+                "Years/episode": (
                     years / len(reached) if len(reached) else np.nan
+                ),
+                "Time this deep (%)": (
+                    (prices["Drawdown"] <= -threshold).mean() * 100
                 ),
                 "Recovered": len(recovered),
                 "Ongoing": len(reached) - len(recovered),
-                "Median recovery from trough (days)": recovered[
-                    "Recovery (days)"
-                ].median(),
-                "Median peak-to-recovery (days)": recovered[
-                    "Duration (days)"
-                ].median(),
-                "Observations this far below peak (%)": (
-                    (prices["Drawdown"] <= -threshold).mean() * 100
-                ),
+                "Recovery days": recovered["Recovery (days)"].median(),
+                "Total days": recovered["Duration (days)"].median(),
             }
         )
     return pd.DataFrame(records)
@@ -590,7 +586,9 @@ st.subheader("How often large drawdowns happened")
 st.caption(
     "Covers all episodes, including any ongoing one, regardless of the minimum "
     "size setting. Recovery times use recovered episodes only. These figures "
-    "describe the loaded history and do not predict future declines."
+    "describe the loaded history and do not predict future declines. "
+    "Recovery days (from the trough) and Total days (from the peak) are "
+    "medians. Hover over a column name for details."
 )
 threshold_summary = summarize_thresholds(prices, episodes)
 if threshold_summary.empty:
@@ -603,17 +601,48 @@ else:
         # Show every level without scrolling inside the table.
         height="content",
         column_config={
-            "Years of data per episode": st.column_config.NumberColumn(
-                format="%.1f"
+            "Decline ≥": st.column_config.TextColumn(
+                help="Episodes that fell at least this far from their peak."
             ),
-            "Median recovery from trough (days)": (
-                st.column_config.NumberColumn(format="%.0f")
+            "Episodes": st.column_config.NumberColumn(
+                help="Recovered plus ongoing episodes."
             ),
-            "Median peak-to-recovery (days)": st.column_config.NumberColumn(
-                format="%.0f"
+            "Years/episode": st.column_config.NumberColumn(
+                format="%.1f",
+                help=(
+                    "Total years of data divided by the number of episodes. "
+                    "This is not the average gap or a forecast."
+                ),
             ),
-            "Observations this far below peak (%)": (
-                st.column_config.NumberColumn(format="%.1f")
+            "Time this deep (%)": st.column_config.NumberColumn(
+                format="%.1f",
+                help=(
+                    "Share of price observations at least this far below the "
+                    "previous peak."
+                ),
+            ),
+            "Recovered": st.column_config.NumberColumn(
+                help=(
+                    "Episodes that returned to their peak. Both median "
+                    "recovery columns are based on these."
+                )
+            ),
+            "Ongoing": st.column_config.NumberColumn(
+                help="Episodes still below their peak."
+            ),
+            "Recovery days": st.column_config.NumberColumn(
+                format="%.0f",
+                help=(
+                    "Median calendar days from trough to recovery, for "
+                    "recovered episodes."
+                ),
+            ),
+            "Total days": st.column_config.NumberColumn(
+                format="%.0f",
+                help=(
+                    "Median calendar days from peak to recovery, for "
+                    "recovered episodes."
+                ),
             ),
         },
     )
