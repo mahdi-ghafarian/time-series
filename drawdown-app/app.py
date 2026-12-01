@@ -627,7 +627,10 @@ if not drawdowns.empty:
         "Duration (days)",
     ]
     st.dataframe(
-        drawdowns[statistics_columns].astype(float).describe().T,
+        drawdowns[statistics_columns]
+        .astype(float)
+        .describe(percentiles=[0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99])
+        .T,
         width="stretch",
     )
 
