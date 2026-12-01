@@ -266,6 +266,27 @@ with tab_format: # third tab
     height = st.number_input('Plot heigth',value=700, min_value=0, step=25,
         key='explorer_height', on_change=persist_suite_preferences)
 
+    auto_grid_interval = st.checkbox(
+        'Auto Y-axis grid interval',
+        value=True,
+        key='explorer_auto_grid_interval',
+        on_change=persist_suite_preferences,
+        help='Let the app choose a round spacing that fits the chart.',
+    )
+    manual_grid_interval = st.number_input(
+        'Y-axis grid interval',
+        min_value=0.001,
+        value=0.1,
+        step=0.05,
+        format='%.3f',
+        disabled=auto_grid_interval,
+        help='Spacing between log-price grid lines.',
+        key='explorer_log_grid_interval',
+        on_change=persist_suite_preferences,
+    )
+    # Filled in after the data is loaded
+    grid_interval_note = st.empty()
+
     # Decimal places, override streamlit four decimals
     decimal_places = st.number_input('Decimal places',value=2, 
             min_value=0, max_value = 4, step=1,
@@ -422,9 +443,13 @@ log_value_min = df[log_columns].min().min()
 log_value_max = df[log_columns].max().max()
 # About one grid line per 50 pixels of the top plot (75% of chart height)
 max_grid_intervals = max(4, int(height * 0.75 // 50))
-log_grid_interval = choose_grid_interval(
-    log_value_max - log_value_min, max_grid_intervals
-)
+if auto_grid_interval:
+    log_grid_interval = choose_grid_interval(
+        log_value_max - log_value_min, max_grid_intervals
+    )
+    grid_interval_note.caption(f'Auto interval: {log_grid_interval:g}')
+else:
+    log_grid_interval = manual_grid_interval
 log_tick_min = float(
     np.floor(log_value_min / log_grid_interval) * log_grid_interval
 )
