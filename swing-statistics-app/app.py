@@ -395,7 +395,7 @@ with st.sidebar:
     atr_window = st.number_input(
         "ATR window (observations)",
         min_value=2,
-        value=30,
+        value=20,
         step=1,
         key="swing_atr_window",
         on_change=persist_suite_preferences,
