@@ -337,7 +337,11 @@ with st.sidebar:
 
 with st.sidebar:
     st.header("Analysis")
-    st.session_state.setdefault("drawdown_minimum_depth", 5.0)
+    # Reassign on every run so the box stays in sync if a rerun interrupts
+    # the first page load.
+    st.session_state["drawdown_minimum_depth"] = st.session_state.get(
+        "drawdown_minimum_depth", 5.0
+    )
     minimum_depth = st.number_input(
         "Minimum drawdown (%)",
         min_value=0.0,
@@ -663,12 +667,21 @@ if not drawdowns.empty:
         "Recovery (days)",
         "Duration (days)",
     ]
-    st.dataframe(
+    statistics = (
         drawdowns[statistics_columns]
         .astype(float)
         .describe(percentiles=[0.01, 0.05, 0.25, 0.5, 0.75, 0.95, 0.99])
-        .T,
+        .T
+    )
+    st.dataframe(
+        statistics,
         width="stretch",
+        column_config={
+            column: st.column_config.NumberColumn(
+                format="%d" if column == "count" else "%.1f"
+            )
+            for column in statistics.columns
+        },
     )
 
 st.download_button(
@@ -679,4 +692,11 @@ st.download_button(
 )
 
 with st.expander("Validated price observations"):
-    st.dataframe(prices, width="stretch")
+    st.dataframe(
+        prices,
+        width="stretch",
+        column_config={
+            column: st.column_config.NumberColumn(format="%.1f")
+            for column in prices.columns
+        },
+    )
