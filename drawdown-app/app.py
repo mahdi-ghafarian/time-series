@@ -448,19 +448,19 @@ metric_columns[0].metric("Valid observations", f"{len(prices):,}")
 metric_columns[1].metric("Recovered drawdowns", f"{len(drawdowns):,}")
 metric_columns[2].metric(
     "Worst recovered drawdown",
-    f"{drawdowns['Drawdown (%)'].min():.2f}%"
+    f"{drawdowns['Drawdown (%)'].min():.1f}%"
     if not drawdowns.empty
     else "Not available",
 )
 metric_columns = st.columns(3)
-metric_columns[0].metric("Current drawdown", f"{current_drawdown:.2f}%")
+metric_columns[0].metric("Current drawdown", f"{current_drawdown:.1f}%")
 metric_columns[1].metric(
     "Gain needed to regain peak",
-    f"{(peak_price / last_price - 1) * 100:.2f}%",
+    f"{(peak_price / last_price - 1) * 100:.1f}%",
 )
 metric_columns[2].metric(
     "Worst drawdown, including ongoing",
-    f"{min(float(prices['Drawdown'].min()), 0.0):.2f}%",
+    f"{min(float(prices['Drawdown'].min()), 0.0):.1f}%",
 )
 st.caption(f"Data through {prices.index.max():%Y-%m-%d}.")
 if data_source == "Bundled dataset" and dataset_name == "S&P 500 monthly":
@@ -476,7 +476,7 @@ if not active.empty:
     st.info(
         f"Ongoing drawdown since the {episode['Peak']:%Y-%m-%d} peak: "
         f"{int(episode['Duration (days)']):,} days so far, with a maximum "
-        f"decline of {episode['Drawdown (%)']:.2f}%. {as_deep:,} of "
+        f"decline of {episode['Drawdown (%)']:.1f}%. {as_deep:,} of "
         f"{len(past):,} recovered episodes (all sizes) fell at least this far. "
         "It is listed in the table but excluded from recovered-only statistics."
     )
@@ -513,7 +513,7 @@ else:
         on_select="rerun",
         selection_mode="single-row",
         column_config={
-            "Drawdown (%)": st.column_config.NumberColumn(format="%.2f"),
+            "Drawdown (%)": st.column_config.NumberColumn(format="%.1f"),
             "Decline (days)": st.column_config.NumberColumn(format="%d"),
             "Recovery (days)": st.column_config.NumberColumn(format="%d"),
             "Duration (days)": st.column_config.NumberColumn(format="%d"),
