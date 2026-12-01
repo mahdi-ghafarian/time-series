@@ -107,6 +107,19 @@ def fetch_history(
     return pd.DataFrame(history)
 
 
+def choose_grid_interval(value_range: float, max_intervals: int) -> float:
+    """Return the smallest round step (1, 2, 2.5 or 5 x 10^n) that splits
+    value_range into no more than max_intervals intervals."""
+    if not np.isfinite(value_range) or value_range <= 0:
+        return 0.1
+    raw_step = value_range / max_intervals
+    magnitude = 10.0 ** np.floor(np.log10(raw_step))
+    for multiplier in (1, 2, 2.5, 5):
+        if multiplier * magnitude >= raw_step:
+            return float(multiplier * magnitude)
+    return float(10 * magnitude)
+
+
 def analyze_swings(
     history: pd.DataFrame, atr_window: int
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -400,16 +413,26 @@ with st.sidebar:
         key="swing_atr_window",
         on_change=persist_suite_preferences,
     )
-    log_grid_interval = st.number_input(
+    auto_grid_interval = st.checkbox(
+        "Auto Y-axis grid interval",
+        value=True,
+        key="swing_auto_grid_interval",
+        on_change=persist_suite_preferences,
+        help="Let the app choose a round spacing that fits the chart.",
+    )
+    manual_grid_interval = st.number_input(
         "Y-axis grid interval",
-        min_value=0.1,
+        min_value=0.001,
         value=1.0,
-        step=0.1,
-        format="%.1f",
+        step=0.05,
+        format="%.3f",
+        disabled=auto_grid_interval,
         help="Spacing between log-price grid lines.",
         key="swing_log_grid_interval",
         on_change=persist_suite_preferences,
     )
+    # Filled in after the data is loaded
+    grid_interval_note = st.empty()
 
 if not ticker_symbol:
     st.warning("Enter a ticker symbol to load market data.")
@@ -510,6 +533,15 @@ price_figure.add_trace(
     )
 )
 
+if auto_grid_interval:
+    # At most 8 intervals suits the default Plotly chart height
+    log_grid_interval = choose_grid_interval(
+        prices["LOG AVG"].max() - prices["LOG AVG"].min(), 8
+    )
+    grid_interval_note.caption(f"Auto interval: {log_grid_interval:g}")
+else:
+    log_grid_interval = manual_grid_interval
+
 log_tick_min = float(
     np.floor(
         prices["LOG AVG"].min() / log_grid_interval
@@ -538,9 +570,9 @@ log_price_ticks = (
     * log_grid_interval
 )
 
-log_tick_decimals = max(
-    0,
-    int(np.ceil(-np.log10(log_grid_interval)))
+# Enough decimals to show the step exactly (e.g. 0.25 needs two)
+log_tick_decimals = len(
+    f"{log_grid_interval:.10f}".rstrip("0").split(".")[1]
 )
 
 natural_price_ticks = np.exp(log_price_ticks)
