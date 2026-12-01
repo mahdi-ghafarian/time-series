@@ -355,7 +355,7 @@ with st.sidebar:
     interval = st.selectbox(
         "Interval",
         ["1d", "1wk", "1mo", "3mo"],
-        index=2,
+        index=3,
         key="swing_interval",
         on_change=persist_suite_preferences,
     )
