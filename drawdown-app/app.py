@@ -1,9 +1,9 @@
 from pathlib import Path
 from typing import BinaryIO
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 
@@ -14,12 +14,16 @@ BUNDLED_DATASETS = {
     "Bitcoin weekly": APP_DIRECTORY / "data" / "btc-weekly.csv",
 }
 DRAWDOWN_COLUMNS = [
-    "Start",
+    "Status",
+    "Peak",
     "Trough",
-    "End",
+    "Recovery",
     "Drawdown (%)",
+    "Decline (days)",
+    "Recovery (days)",
     "Duration (days)",
 ]
+DEPTH_THRESHOLDS = [5, 10, 20, 30, 40, 50]
 
 
 if not st.session_state.get("_market_analysis_suite"):
@@ -159,44 +163,85 @@ def calculate_drawdowns(
         "Peak"
     ] * 100
 
-    drawdown_periods = []
-    in_drawdown = False
-    start: pd.Timestamp | None = None
     date_index = pd.DatetimeIndex(prices.index)
+    values = prices["Drawdown"].to_numpy()
+    drawdown_periods = []
+    start: int | None = None
 
-    for current_date, drawdown_value in zip(
-        date_index, prices["Drawdown"].to_numpy()
-    ):
-        if not in_drawdown and drawdown_value < 0:
-            in_drawdown = True
-            start = current_date
-        elif in_drawdown and start is not None and drawdown_value >= 0:
-            end = current_date
-            episode = prices.loc[start:end, "Drawdown"]
-            trough = episode.idxmin()
-            drawdown_periods.append(
-                {
-                    "Start": start,
-                    "Trough": trough,
-                    "End": end,
-                    "Drawdown (%)": prices.at[trough, "Drawdown"],
-                    "Duration (days)": (end - start).days,
-                }
-            )
-            in_drawdown = False
+    def add_episode(first: int, recovery: int | None) -> None:
+        # The peak is the observation just before the price fell below it.
+        peak_date = date_index[first - 1]
+        stop = len(values) if recovery is None else recovery
+        trough = first + int(np.argmin(values[first:stop]))
+        trough_date = date_index[trough]
+        recovered = recovery is not None
+        end_date = date_index[recovery] if recovered else date_index[-1]
+        drawdown_periods.append(
+            {
+                "Status": "Recovered" if recovered else "Ongoing",
+                "Peak": peak_date,
+                "Trough": trough_date,
+                "Recovery": end_date if recovered else pd.NaT,
+                "Drawdown (%)": values[trough],
+                "Decline (days)": (trough_date - peak_date).days,
+                "Recovery (days)": (
+                    (end_date - trough_date).days if recovered else np.nan
+                ),
+                # For an ongoing episode, this is the duration so far.
+                "Duration (days)": (end_date - peak_date).days,
+            }
+        )
+
+    for position, drawdown_value in enumerate(values):
+        if start is None and drawdown_value < 0:
+            start = position
+        elif start is not None and drawdown_value >= 0:
+            add_episode(start, position)
             start = None
+    if start is not None:
+        add_episode(start, None)
 
-    completed_drawdowns = pd.DataFrame(
-        drawdown_periods, columns=DRAWDOWN_COLUMNS
-    )
-    return prices, completed_drawdowns
+    episodes = pd.DataFrame(drawdown_periods, columns=DRAWDOWN_COLUMNS)
+    return prices, episodes
+
+
+def summarize_thresholds(
+    prices: pd.DataFrame, episodes: pd.DataFrame
+) -> pd.DataFrame:
+    """Show how often each drawdown depth was reached."""
+    years = (prices.index[-1] - prices.index[0]).days / 365.25
+    records = []
+    for threshold in DEPTH_THRESHOLDS:
+        reached = episodes.loc[episodes["Drawdown (%)"] <= -threshold]
+        recovered = reached.loc[reached["Status"] == "Recovered"]
+        records.append(
+            {
+                "Decline of at least": f"{threshold}%",
+                "Episodes": len(reached),
+                "Years of data per episode": (
+                    years / len(reached) if len(reached) else np.nan
+                ),
+                "Recovered": len(recovered),
+                "Ongoing": len(reached) - len(recovered),
+                "Median recovery from trough (days)": recovered[
+                    "Recovery (days)"
+                ].median(),
+                "Longest peak-to-recovery (days)": recovered[
+                    "Duration (days)"
+                ].max(),
+                "Observations this far below peak (%)": (
+                    (prices["Drawdown"] <= -threshold).mean() * 100
+                ),
+            }
+        )
+    return pd.DataFrame(records)
 
 
 st.title("Drawdown Analysis")
 st.write(
     "Analyze historical peak-to-trough declines for a bundled dataset, a "
     "Yahoo Finance ticker, or a CSV price series. "
-    "Drawdown episodes are counted when price recovers to a previous high."
+    "An episode runs from a peak until price returns to that level."
 )
 
 with st.sidebar:
@@ -286,6 +331,23 @@ with st.sidebar:
         uploaded_file = st.file_uploader("Upload CSV", type=["csv"])
         csv_source = uploaded_file
 
+with st.sidebar:
+    st.header("Analysis")
+    st.session_state.setdefault("drawdown_minimum_depth", 5.0)
+    minimum_depth = st.number_input(
+        "Minimum drawdown (%)",
+        min_value=0.0,
+        max_value=99.0,
+        step=1.0,
+        key="drawdown_minimum_depth",
+        on_change=persist_suite_preferences,
+        help=(
+            "Hide smaller dips from the episode count, table, and summary "
+            "statistics. Set to 0 to include every dip. An ongoing drawdown "
+            "is always listed."
+        ),
+    )
+
 if data_source == "Ticker":
     if not ticker_symbol:
         st.warning("Enter a ticker symbol to load market data.")
@@ -348,7 +410,7 @@ else:
         )
 
 try:
-    prices, drawdowns = calculate_drawdowns(
+    prices, episodes = calculate_drawdowns(
         raw_data,
         date_column,
         price_column,
@@ -357,13 +419,23 @@ except ValueError as exc:
     st.error(str(exc))
     st.stop()
 
-top_drawdowns = drawdowns.sort_values("Drawdown (%)").head(10)
-ongoing = (
-    not prices.empty
-    and float(prices["Drawdown"].iloc[-1]) < 0
-)
+depth = -episodes["Drawdown (%)"].astype(float)
+is_ongoing = episodes["Status"] == "Ongoing"
+large_enough = depth >= minimum_depth
+drawdowns = episodes.loc[large_enough & ~is_ongoing]
+active = episodes.loc[is_ongoing]
 
-metric_columns = st.columns(4)
+top_drawdowns = (
+    episodes.loc[large_enough].sort_values("Drawdown (%)").head(10)
+)
+if not active.empty and active.index[0] not in top_drawdowns.index:
+    top_drawdowns = pd.concat([top_drawdowns, active])
+
+current_drawdown = float(prices["Drawdown"].iloc[-1])
+last_price = float(prices[price_column].iloc[-1])
+peak_price = float(prices["Peak"].iloc[-1])
+
+metric_columns = st.columns(3)
 metric_columns[0].metric("Valid observations", f"{len(prices):,}")
 metric_columns[1].metric("Recovered drawdowns", f"{len(drawdowns):,}")
 metric_columns[2].metric(
@@ -372,73 +444,183 @@ metric_columns[2].metric(
     if not drawdowns.empty
     else "Not available",
 )
-metric_columns[3].metric(
-    "Current drawdown",
-    f"{prices['Drawdown'].iloc[-1]:.2f}%",
+metric_columns = st.columns(3)
+metric_columns[0].metric("Current drawdown", f"{current_drawdown:.2f}%")
+metric_columns[1].metric(
+    "Gain needed to regain peak",
+    f"{(peak_price / last_price - 1) * 100:.2f}%",
 )
-if ongoing:
-    st.info(
-        "The latest observation remains below its previous peak. This active "
-        "drawdown is shown in the chart and current metric, but excluded from "
-        "the recovered-episode table and summary statistics, matching the notebook."
+metric_columns[2].metric(
+    "Worst drawdown, including ongoing",
+    f"{min(float(prices['Drawdown'].min()), 0.0):.2f}%",
+)
+st.caption(f"Data through {prices.index.max():%Y-%m-%d}.")
+if data_source == "Bundled dataset" and dataset_name == "S&P 500 monthly":
+    st.caption(
+        "These S&P 500 values appear to be monthly averages, which can "
+        "understate drops that happen within a month."
     )
+
+if not active.empty:
+    episode = active.iloc[0]
+    past = episodes.loc[~is_ongoing]
+    as_deep = int((past["Drawdown (%)"] <= episode["Drawdown (%)"]).sum())
+    st.info(
+        f"Ongoing drawdown since the {episode['Peak']:%Y-%m-%d} peak: "
+        f"{int(episode['Duration (days)']):,} days so far, with a maximum "
+        f"decline of {episode['Drawdown (%)']:.2f}%. {as_deep:,} of "
+        f"{len(past):,} recovered episodes (all sizes) fell at least this far. "
+        "It is listed in the table but excluded from recovered-only statistics."
+    )
+
+st.subheader("Largest drawdowns")
+selected_episode = None
+if top_drawdowns.empty:
+    st.info("No drawdown episodes meet the minimum size.")
+else:
+    st.caption(
+        "The 10 largest episodes, plus any ongoing one. Select a row to "
+        "highlight it on the charts. For an ongoing episode, duration is "
+        "measured to the latest observation."
+    )
+    display_top = top_drawdowns.copy()
+    for column in ("Peak", "Trough", "Recovery"):
+        display_top[column] = pd.to_datetime(display_top[column]).dt.date
+    table_state = st.dataframe(
+        display_top,
+        hide_index=True,
+        width="stretch",
+        # A new key clears the selection when the rows change.
+        key="_drawdown_table_"
+        + str(
+            hash(
+                (
+                    data_source,
+                    ticker_symbol,
+                    price_column,
+                    tuple(display_top["Peak"]),
+                )
+            )
+        ),
+        on_select="rerun",
+        selection_mode="single-row",
+        column_config={
+            "Drawdown (%)": st.column_config.NumberColumn(format="%.2f"),
+            "Decline (days)": st.column_config.NumberColumn(format="%d"),
+            "Recovery (days)": st.column_config.NumberColumn(format="%d"),
+            "Duration (days)": st.column_config.NumberColumn(format="%d"),
+        },
+    )
+    rows = table_state.selection.rows
+    if rows and rows[0] < len(top_drawdowns):
+        selected_episode = top_drawdowns.iloc[rows[0]]
+
+
+def highlight_episodes(figure: go.Figure) -> None:
+    if selected_episode is None:
+        shaded = [row for _, row in top_drawdowns.iterrows()]
+    else:
+        shaded = [selected_episode]
+    for row in shaded:
+        end = row["Recovery"] if pd.notna(row["Recovery"]) else prices.index[-1]
+        figure.add_vrect(
+            x0=row["Peak"],
+            x1=end,
+            fillcolor="gray",
+            opacity=0.25,
+            line_width=0,
+        )
+    if selected_episode is not None:
+        figure.add_vline(
+            x=selected_episode["Trough"], line_dash="dot", line_color="black"
+        )
+
 
 st.subheader(
     f"{ticker_symbol} closing price history ({interval})"
     if data_source == "Ticker"
     else f"{price_column} price history"
 )
-st.caption(f"Data through {prices.index.max():%Y-%m-%d}.")
-figure, axis = plt.subplots(figsize=(12, 4))
-axis.plot(prices.index, prices[price_column], color="blue")
-axis.set_title("Price Over Time (Log Scale)")
-axis.set_ylabel(price_column)
-axis.set_yscale("log")
-axis.grid(True, alpha=0.35)
-figure.tight_layout()
-st.pyplot(figure, width="stretch")
-plt.close(figure)
+price_figure = go.Figure(
+    go.Scatter(x=prices.index, y=prices[price_column], name=price_column)
+)
+price_figure.add_trace(
+    go.Scatter(
+        x=prices.index,
+        y=prices["Peak"],
+        name="Previous peak",
+        line={"dash": "dot", "width": 1},
+    )
+)
+price_figure.update_layout(
+    yaxis={"title": f"{price_column} (log scale)", "type": "log"},
+    hovermode="x unified",
+    height=420,
+    margin={"t": 30},
+    legend={"orientation": "h", "y": 1.1},
+)
+highlight_episodes(price_figure)
+st.plotly_chart(price_figure, width="stretch")
 
 st.subheader("Drawdown over time")
-figure, axis = plt.subplots(figsize=(12, 4))
-axis.plot(prices.index, prices["Drawdown"], color="red")
-axis.set_title("Drawdown Over Time (%)")
-axis.set_ylabel("Drawdown (%)")
-for _, row in top_drawdowns.iterrows():
-    axis.axvspan(row["Start"], row["End"], color="gray", alpha=0.3)
-axis.grid(True, alpha=0.35)
-figure.tight_layout()
-st.pyplot(figure, width="stretch")
-plt.close(figure)
-
-st.subheader("Top 10 recovered drawdowns")
-if drawdowns.empty:
-    st.info("No recovered drawdown episodes were found in this data.")
-else:
-    display_top = top_drawdowns.copy()
-    display_top["Start"] = pd.to_datetime(display_top["Start"]).dt.date
-    display_top["Trough"] = pd.to_datetime(display_top["Trough"]).dt.date
-    display_top["End"] = pd.to_datetime(display_top["End"]).dt.date
-    st.dataframe(display_top, hide_index=True, width="stretch")
-
-    st.subheader("Drawdown summary statistics")
-    summary_columns = st.columns(2)
-    summary_columns[0].caption("Drawdown depth (%)")
-    summary_columns[0].dataframe(
-        drawdowns["Drawdown (%)"].describe().to_frame().T,
-        hide_index=True,
-        width="stretch",
+drawdown_figure = go.Figure(
+    go.Scatter(
+        x=prices.index,
+        y=prices["Drawdown"],
+        name="Drawdown",
+        line={"color": "red"},
+        fill="tozeroy",
+        hovertemplate="%{x|%Y-%m-%d}: %{y:.2f}%<extra></extra>",
     )
-    summary_columns[1].caption("Duration (days)")
-    summary_columns[1].dataframe(
-        drawdowns["Duration (days)"].describe().to_frame().T,
-        hide_index=True,
+)
+drawdown_figure.update_layout(
+    yaxis_title="Drawdown (%)", height=360, margin={"t": 30}
+)
+highlight_episodes(drawdown_figure)
+st.plotly_chart(drawdown_figure, width="stretch")
+
+st.subheader("How often large drawdowns happened")
+st.caption(
+    "Covers all episodes, including any ongoing one, regardless of the minimum "
+    "size setting. Recovery times use recovered episodes only. These figures "
+    "describe the loaded history and do not predict future declines."
+)
+st.dataframe(
+    summarize_thresholds(prices, episodes),
+    hide_index=True,
+    width="stretch",
+    column_config={
+        "Years of data per episode": st.column_config.NumberColumn(
+            format="%.1f"
+        ),
+        "Median recovery from trough (days)": st.column_config.NumberColumn(
+            format="%.0f"
+        ),
+        "Longest peak-to-recovery (days)": st.column_config.NumberColumn(
+            format="%.0f"
+        ),
+        "Observations this far below peak (%)": st.column_config.NumberColumn(
+            format="%.1f"
+        ),
+    },
+)
+
+if not drawdowns.empty:
+    st.subheader("Recovered drawdown summary statistics")
+    statistics_columns = [
+        "Drawdown (%)",
+        "Decline (days)",
+        "Recovery (days)",
+        "Duration (days)",
+    ]
+    st.dataframe(
+        drawdowns[statistics_columns].astype(float).describe().T,
         width="stretch",
     )
 
 st.download_button(
-    "Download recovered drawdowns (CSV)",
-    data=drawdowns.to_csv(index=False).encode("utf-8"),
+    "Download all drawdown episodes (CSV)",
+    data=episodes.to_csv(index=False).encode("utf-8"),
     file_name="drawdown_episodes.csv",
     mime="text/csv",
 )
