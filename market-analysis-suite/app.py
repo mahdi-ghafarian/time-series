@@ -40,9 +40,9 @@ apps = {
         / "app.py"
     ),
 
-    "Mean Reversion Profile": (
+    "Drawdown Analysis": (
         repository_root
-        / "mean-reversion-app"
+        / "drawdown-app"
         / "app.py"
     ),
 
@@ -52,15 +52,15 @@ apps = {
         / "app.py"
     ),
 
-    "Exit Strategy": (
+    "Mean Reversion Profile": (
         repository_root
-        / "exit-strategy-app"
+        / "mean-reversion-app"
         / "app.py"
     ),
 
-    "Drawdown Analysis": (
+    "Exit Strategy": (
         repository_root
-        / "drawdown-app"
+        / "exit-strategy-app"
         / "app.py"
     ),
 }
