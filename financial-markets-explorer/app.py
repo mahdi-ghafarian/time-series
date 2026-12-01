@@ -30,8 +30,8 @@ if not st.session_state.get("_market_analysis_suite"):
 st.sidebar.header('Parameters')
 
 # Initialize session state
-st.session_state.setdefault("explorer_interval", "1wk")
-st.session_state.setdefault("explorer_data_window", "2y")
+st.session_state.setdefault("explorer_interval", "1mo")
+st.session_state.setdefault("explorer_data_window", "10y")
 
 # Set the default data_window based on interval value
 # by using session state, this is a callback function
@@ -104,8 +104,21 @@ def select_explorer_ticker(symbol):
     persist_suite_preferences()
 
 
+def choose_grid_interval(value_range, max_intervals):
+    """Return the smallest round step (1, 2, 2.5 or 5 x 10^n) that splits
+    value_range into no more than max_intervals intervals."""
+    if not np.isfinite(value_range) or value_range <= 0:
+        return 0.1
+    raw_step = value_range / max_intervals
+    magnitude = 10.0 ** np.floor(np.log10(raw_step))
+    for multiplier in (1, 2, 2.5, 5):
+        if multiplier * magnitude >= raw_step:
+            return float(multiplier * magnitude)
+    return float(10 * magnitude)
+
+
 def set_data_window():
-    interval = st.session_state.get("explorer_interval", "1wk")
+    interval = st.session_state.get("explorer_interval", "1mo")
     if(interval == '1d'):
         st.session_state.explorer_data_window = '3mo'
     elif (interval == '1wk'):
@@ -178,7 +191,7 @@ with tab_data: # first tab
     # Timeframe
     tf_options = ['1d','1wk','1mo','3mo']
     interval = st.pills(label="Timeframe", options=tf_options, 
-        default='1wk', selection_mode="single", key='explorer_interval',
+        default='1mo', selection_mode="single", key='explorer_interval',
         help = 'Duration of time that each data point on the chart \
             represents.', on_change = set_data_window)
     
@@ -195,7 +208,7 @@ with tab_data: # first tab
         dw_options = ['3mo','6mo','1y','2y','5y'
             ,'10y','ytd','max'] # '1d','5d', '1mo' are also available in YF
         data_window = st.pills(label="Data Window", options=dw_options, 
-            default='2y', selection_mode="single", key='explorer_data_window',
+            default='10y', selection_mode="single", key='explorer_data_window',
             on_change=persist_suite_preferences,
             label_visibility="collapsed")
     # use start date and end date
@@ -253,17 +266,6 @@ with tab_format: # third tab
     height = st.number_input('Plot heigth',value=700, min_value=0, step=25,
         key='explorer_height', on_change=persist_suite_preferences)
 
-    log_grid_interval = st.number_input(
-        'Y-axis grid interval',
-        min_value=0.1,
-        value=0.1,
-        step=0.1,
-        format='%.1f',
-        help='Spacing between log-price grid lines.',
-        key='explorer_log_grid_interval',
-        on_change=persist_suite_preferences,
-    )
-    
     # Decimal places, override streamlit four decimals
     decimal_places = st.number_input('Decimal places',value=2, 
             min_value=0, max_value = 4, step=1,
@@ -416,13 +418,18 @@ main_fig.update_yaxes(title_text='Price', row=1, col=1, secondary_y=True)
 main_fig.update_yaxes(title_text='Std. Residual', row=2, col=1)
 
 log_columns = ['l_avg', 'st_lowess', 'lt_lowess', 'upper_bound', 'lower_bound']
+log_value_min = df[log_columns].min().min()
+log_value_max = df[log_columns].max().max()
+# About one grid line per 50 pixels of the top plot (75% of chart height)
+max_grid_intervals = max(4, int(height * 0.75 // 50))
+log_grid_interval = choose_grid_interval(
+    log_value_max - log_value_min, max_grid_intervals
+)
 log_tick_min = float(
-    np.floor(df[log_columns].min().min() / log_grid_interval)
-    * log_grid_interval
+    np.floor(log_value_min / log_grid_interval) * log_grid_interval
 )
 log_tick_max = float(
-    np.ceil(df[log_columns].max().max() / log_grid_interval)
-    * log_grid_interval
+    np.ceil(log_value_max / log_grid_interval) * log_grid_interval
 )
 if log_tick_max <= log_tick_min:
     log_tick_max = log_tick_min + log_grid_interval
@@ -430,7 +437,10 @@ tick_count = int(round((log_tick_max - log_tick_min) / log_grid_interval))
 log_price_ticks = (
     log_tick_min + np.arange(tick_count + 1) * log_grid_interval
 )
-log_tick_decimals = max(0, int(np.ceil(-np.log10(log_grid_interval))))
+# Enough decimals to show the step exactly (e.g. 0.25 needs two)
+log_tick_decimals = len(
+    f'{log_grid_interval:.10f}'.rstrip('0').split('.')[1]
+)
 natural_price_ticks = np.exp(log_price_ticks)
 for secondary_y in (False, True):
     main_fig.update_yaxes(
