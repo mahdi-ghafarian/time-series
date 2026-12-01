@@ -233,9 +233,9 @@ def summarize_thresholds(
                 "Median recovery from trough (days)": recovered[
                     "Recovery (days)"
                 ].median(),
-                "Longest peak-to-recovery (days)": recovered[
+                "Median peak-to-recovery (days)": recovered[
                     "Duration (days)"
-                ].max(),
+                ].median(),
                 "Observations this far below peak (%)": (
                     (prices["Drawdown"] <= -threshold).mean() * 100
                 ),
@@ -609,7 +609,7 @@ else:
             "Median recovery from trough (days)": (
                 st.column_config.NumberColumn(format="%.0f")
             ),
-            "Longest peak-to-recovery (days)": st.column_config.NumberColumn(
+            "Median peak-to-recovery (days)": st.column_config.NumberColumn(
                 format="%.0f"
             ),
             "Observations this far below peak (%)": (
