@@ -2,7 +2,9 @@
 
 This Streamlit app adapts [`drawdown.ipynb`](./drawdown.ipynb) into an
 interactive drawdown analysis. It includes bundled S&P 500 and Bitcoin datasets,
-and also accepts CSV uploads with selectable date and price columns.
+and also accepts CSV uploads with selectable date and price columns. The
+**Ticker** source loads closing prices from Yahoo Finance, and shares the
+selected ticker with other apps in the Market Analysis Suite.
 
 From this directory, install the app dependencies and start Streamlit:
 

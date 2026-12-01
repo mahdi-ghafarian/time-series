@@ -97,6 +97,7 @@ shared_ticker_apps = {
     "Mean Reversion Profile",
     "Swing Trading",
     "Exit Strategy",
+    "Drawdown Analysis",
 }
 
 
@@ -208,7 +209,6 @@ def save_current_app_preferences() -> None:
     # IMPORTANT:
     # Capture the ticker from the app we are leaving.
     #
-    # Drawdown is excluded.
     # --------------------------------------------------------
 
     if previous_app in shared_ticker_apps:
@@ -459,8 +459,6 @@ st.session_state.setdefault(
 
 # ------------------------------------------------------------
 # Apply the latest shared ticker to participating apps.
-#
-# Drawdown Analysis is intentionally excluded.
 # ------------------------------------------------------------
 
 if selected_app in shared_ticker_apps:
