@@ -587,7 +587,7 @@ drawdown_figure.update_layout(
 highlight_episodes(drawdown_figure)
 st.plotly_chart(drawdown_figure, width="stretch")
 
-st.subheader("How often large drawdowns happened")
+st.subheader("How often drawdowns happened")
 st.caption(
     "Covers all episodes, including any ongoing one, regardless of the minimum "
     "size setting. Day counts use recovered episodes only. These figures "
