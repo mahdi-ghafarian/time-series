@@ -251,7 +251,7 @@ with st.sidebar:
     st.header("Data")
     data_source = st.radio(
         "Source",
-        ["Bundled dataset", "Ticker", "Upload CSV"],
+        ["Ticker", "Bundled dataset", "Upload CSV"],
         horizontal=True,
         key="drawdown_source",
         on_change=persist_suite_preferences,
