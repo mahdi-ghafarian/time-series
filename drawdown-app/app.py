@@ -23,7 +23,6 @@ DRAWDOWN_COLUMNS = [
     "Recovery (days)",
     "Duration (days)",
 ]
-DEPTH_THRESHOLDS = [5, 10, 20, 30, 40, 50]
 
 
 if not st.session_state.get("_market_analysis_suite"):
@@ -205,13 +204,21 @@ def calculate_drawdowns(
     return prices, episodes
 
 
+def depth_thresholds(deepest_decline: float) -> list[int]:
+    """Return 5%, then every 10-point step, up to the deepest decline (%)."""
+    return [
+        level for level in (5, *range(10, 100, 10)) if level <= deepest_decline
+    ]
+
+
 def summarize_thresholds(
     prices: pd.DataFrame, episodes: pd.DataFrame
 ) -> pd.DataFrame:
     """Show how often each drawdown depth was reached."""
     years = (prices.index[-1] - prices.index[0]).days / 365.25
     records = []
-    for threshold in DEPTH_THRESHOLDS:
+    deepest_decline = -float(prices["Drawdown"].min())
+    for threshold in depth_thresholds(deepest_decline):
         reached = episodes.loc[episodes["Drawdown (%)"] <= -threshold]
         recovered = reached.loc[reached["Status"] == "Recovered"]
         records.append(
@@ -585,25 +592,31 @@ st.caption(
     "size setting. Recovery times use recovered episodes only. These figures "
     "describe the loaded history and do not predict future declines."
 )
-st.dataframe(
-    summarize_thresholds(prices, episodes),
-    hide_index=True,
-    width="stretch",
-    column_config={
-        "Years of data per episode": st.column_config.NumberColumn(
-            format="%.1f"
-        ),
-        "Median recovery from trough (days)": st.column_config.NumberColumn(
-            format="%.0f"
-        ),
-        "Longest peak-to-recovery (days)": st.column_config.NumberColumn(
-            format="%.0f"
-        ),
-        "Observations this far below peak (%)": st.column_config.NumberColumn(
-            format="%.1f"
-        ),
-    },
-)
+threshold_summary = summarize_thresholds(prices, episodes)
+if threshold_summary.empty:
+    st.info("No decline of 5% or more was found in this data.")
+else:
+    st.dataframe(
+        threshold_summary,
+        hide_index=True,
+        width="stretch",
+        # Show every level without scrolling inside the table.
+        height="content",
+        column_config={
+            "Years of data per episode": st.column_config.NumberColumn(
+                format="%.1f"
+            ),
+            "Median recovery from trough (days)": (
+                st.column_config.NumberColumn(format="%.0f")
+            ),
+            "Longest peak-to-recovery (days)": st.column_config.NumberColumn(
+                format="%.0f"
+            ),
+            "Observations this far below peak (%)": (
+                st.column_config.NumberColumn(format="%.1f")
+            ),
+        },
+    )
 
 if not drawdowns.empty:
     st.subheader("Recovered drawdown summary statistics")
