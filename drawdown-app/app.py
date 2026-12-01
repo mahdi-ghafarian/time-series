@@ -233,6 +233,7 @@ def summarize_thresholds(
                 ),
                 "Recovered": len(recovered),
                 "Ongoing": len(reached) - len(recovered),
+                "Decline days": recovered["Decline (days)"].median(),
                 "Recovery days": recovered["Recovery (days)"].median(),
                 "Total days": recovered["Duration (days)"].median(),
             }
@@ -585,10 +586,10 @@ st.plotly_chart(drawdown_figure, width="stretch")
 st.subheader("How often large drawdowns happened")
 st.caption(
     "Covers all episodes, including any ongoing one, regardless of the minimum "
-    "size setting. Recovery times use recovered episodes only. These figures "
+    "size setting. Day counts use recovered episodes only. These figures "
     "describe the loaded history and do not predict future declines. "
-    "Recovery days (from the trough) and Total days (from the peak) are "
-    "medians. Hover over a column name for details."
+    "Decline days (peak to trough), Recovery days (trough to recovery), and "
+    "Total days (peak to recovery) are medians. Hover over a column name for details."
 )
 threshold_summary = summarize_thresholds(prices, episodes)
 if threshold_summary.empty:
@@ -623,12 +624,19 @@ else:
             ),
             "Recovered": st.column_config.NumberColumn(
                 help=(
-                    "Episodes that returned to their peak. Both median "
-                    "recovery columns are based on these."
+                    "Episodes that returned to their peak. The median day "
+                    "columns are based on these."
                 )
             ),
             "Ongoing": st.column_config.NumberColumn(
                 help="Episodes still below their peak."
+            ),
+            "Decline days": st.column_config.NumberColumn(
+                format="%.0f",
+                help=(
+                    "Median calendar days from peak to trough, for "
+                    "recovered episodes."
+                ),
             ),
             "Recovery days": st.column_config.NumberColumn(
                 format="%.0f",
