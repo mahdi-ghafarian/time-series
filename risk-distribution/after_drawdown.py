@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from openpyxl import Workbook
+from openpyxl.formatting.rule import ColorScaleRule, FormulaRule
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -288,6 +289,41 @@ def add_after_drawdown(wb, dates, p, levels):
         "else buy when the wait ends.")
     r = base + 6
 
+    # ---- 5b. value of waiting: drawdown level x further drop, one table per wait ----
+    last_col = len(FURTHER_DROPS) + 2
+    last_letter = get_column_letter(last_col)
+    title(r, "5b. Value of waiting maps (average), one table per longest wait. "
+             "Result period = yellow cell B16", last_col)
+    put(ws, r + 1, 1, "Rows: drawdown level. Columns: further drop. Green = waiting did better, "
+        f"red = buying now did better. Grey italic rows have fewer than {MIN_CASES} cases. "
+        "n/a = no cases, or the wait is longer than the result period.")
+    r += 3
+    for months in WAIT_MONTHS:
+        put(ws, r, 1, f"Longest wait: {months}M", bold=True)
+        head(ws, r + 1, ["Drawdown level \\ further drop", "Cases"] + list(FURTHER_DROPS))
+        for c in range(3, last_col + 1):
+            ws.cell(r + 1, c).number_format = PCT
+        first = r + 2
+        for i, level in enumerate(levels):
+            rr = first + i
+            put(ws, rr, 1, level, PCT, bold=True)
+            base_crit = (f'{col("Drawdown level")},$A{rr},{col("Result months")},$B$16,'
+                         f'{col("Wait months")},{months}')
+            put(ws, rr, 2, f'=COUNTIFS({base_crit},{col("Further drop")},{FURTHER_DROPS[0]})', "0")
+            for c in range(3, last_col + 1):
+                letter = get_column_letter(c)
+                put(ws, rr, c, f'=IFERROR(AVERAGEIFS({col("Wait - now")},{base_crit},'
+                    f'{col("Further drop")},{letter}${r + 1}),"n/a")', PCT)
+        end = first + len(levels) - 1
+        # few cases first, so the grey italic font applies to the whole row
+        ws.conditional_formatting.add(f"A{first}:{last_letter}{end}", FormulaRule(
+            formula=[f"$B{first}<{MIN_CASES}"], font=Font(italic=True, color="808080")))
+        ws.conditional_formatting.add(f"C{first}:{last_letter}{end}", ColorScaleRule(
+            start_type="num", start_value=-0.5, start_color="F8696B",
+            mid_type="num", mid_value=0, mid_color="FFFFFF",
+            end_type="num", end_value=0.5, end_color="63BE7B"))
+        r = end + 3
+
     # ---- 6. headline for every level ----
     hd = df[(df["wait_months"] == HEADLINE_WAIT_MONTHS) & (df["result_months"] == HEADLINE_RESULT_MONTHS)]
     title(r, f"6. Every level: wait up to {HEADLINE_WAIT_MONTHS}M, result after {HEADLINE_RESULT_MONTHS}M", 11)
@@ -360,6 +396,8 @@ def add_after_drawdown(wb, dates, p, levels):
 
     for c, w in enumerate([34, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18], 1):
         ws.column_dimensions[get_column_letter(c)].width = w
+    for c in range(13, len(FURTHER_DROPS) + 3):    # extra columns used by the maps
+        ws.column_dimensions[get_column_letter(c)].width = 18
     return True
 
 
