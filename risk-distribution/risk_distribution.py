@@ -19,6 +19,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.formula import ArrayFormula
 
+from after_drawdown import add_after_drawdown
 from stop_lab import add_stop_lab, entry_allowed, filter_text
 
 # ---------------- SETTINGS (edit these) ----------------
@@ -1319,6 +1320,7 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
         hits = add_stop_analysis(wb, dates, p, starts[STOP_MONTHS], cols[STOP_MONTHS][0], levels,
                                  subtitle)
     add_after_hit(wb, holds, rng, levels, starts.get(STOP_MONTHS), hits, subtitle)
+    add_after_drawdown(wb, dates, p, levels)
     if STOP_MONTHS in holds:
         if run_lab:
             add_stop_lab(wb, dates, p, starts[STOP_MONTHS], STOP_MONTHS, max_cvar, reps,
