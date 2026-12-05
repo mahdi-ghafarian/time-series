@@ -24,9 +24,9 @@ from prices import load_prices
 # used when run on its own
 TICKER = "BTC-USD"                        
 # drawdown levels when run on its own (inside the full report: STOP_LEVELS in risk_distribution.py)
-DRAWDOWN_LEVELS = [i / 100 for i in range(5, 55, 5)]   # 5% to 50% in 5% steps
+DRAWDOWN_LEVELS = (np.arange(5, 55, 5) / 100).tolist()   # 5% to 50% in 5% steps
 # further fall from the signal close (also the rebound size)
-FURTHER_DROPS = [i / 100 for i in range(5, 55, 5)]   # 5% to 50% in 5% steps
+FURTHER_DROPS = (np.arange(5, 55, 5) / 100).tolist()   # 5% to 50% in 5% steps
 # longest wait, in months; then buy anyway 
 WAIT_MONTHS = [1, 3, 6, 12] 
 # results measured this many months after the signal              
