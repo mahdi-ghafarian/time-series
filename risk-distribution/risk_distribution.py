@@ -46,7 +46,7 @@ MA_PERIOD = 200
 # switch for the stop testing lab: True = run, False = skip
 RUN_STOP_LAB = False 
 # switch for the After Drawdown sheets (buy now or wait): True = run, False = skip
-RUN_AFTER_DRAWDOWN = True
+RUN_AFTER_DRAWDOWN = False
 # your loss limit for the stop scorecard. CHANGE to suit you            
 MAX_CVAR = 0.50  
 # per block length; 0 switches the bootstrap off                

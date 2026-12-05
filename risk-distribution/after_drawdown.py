@@ -21,10 +21,11 @@ from openpyxl.worksheet.formula import ArrayFormula
 from prices import load_prices
 
 # ---------------- SETTINGS (edit these) ----------------
-TICKER = "^IXIC"                          # used when run on its own
+TICKER = "BTC-USD"                        # used when run on its own
 # drawdown levels X when run on its own (inside the full report: STOP_LEVELS in risk_distribution.py)
-LEVELS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50]
-FURTHER_DROPS = [0.05, 0.10, 0.15, 0.20]  # y: further fall from the signal close (also the rebound z)
+LEVELS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.6, 0.70, 0.80]
+ # y: further fall from the signal close (also the rebound z)
+FURTHER_DROPS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50] 
 WAIT_MONTHS = [1, 3, 6, 12]               # T: longest wait; then buy anyway
 RESULT_MONTHS = [12, 36, 60]              # H: results measured this long after the signal
 HEAD_WAIT, HEAD_RESULT = 3, 12            # headline T and H (must be in the lists above)
