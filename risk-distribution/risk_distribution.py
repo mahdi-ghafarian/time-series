@@ -24,8 +24,9 @@ from prices import load_prices
 from stop_lab import add_stop_lab, entry_allowed, filter_text
 
 # ---------------- SETTINGS (edit these) ----------------
-TICKER = "^IXIC"
 
+# ticker symbol for yfinance, or a CSV file with Date + 'Adj Close' or 'Close'
+TICKER = "BTC-USD" 
 # holding period used for the stop and target analysis
 STOP_MONTHS = 12 
 # Stop distances and MAE/drawdown levels (0.10 = 10%)
@@ -46,7 +47,7 @@ MA_PERIOD = 200
 # switch for the stop testing lab: True = run, False = skip
 RUN_STOP_LAB = False 
 # switch for the After Drawdown sheets (buy now or wait): True = run, False = skip
-RUN_AFTER_DRAWDOWN = False
+RUN_AFTER_DRAWDOWN = True
 # your loss limit for the stop scorecard. CHANGE to suit you            
 MAX_CVAR = 0.50  
 # per block length; 0 switches the bootstrap off                

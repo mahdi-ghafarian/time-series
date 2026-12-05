@@ -31,9 +31,9 @@ DRAWDOWN_LEVELS = (np.arange(5, 80, 5) / 100).tolist()
 # 5% to 75% in 5% steps
 FURTHER_DROPS = (np.arange(5, 80, 5) / 100).tolist()   
 # longest wait, in months; then buy anyway 
-WAIT_MONTHS = [1, 3, 6, 12] 
+WAIT_MONTHS = [1, 3, 6, 12, 18, 24] 
 # results measured this many months after the signal              
-RESULT_MONTHS = [12, 36, 60]
+RESULT_MONTHS = [12, 24, 36, 60]
 # headline wait and result period (must be in the lists above)            
 HEADLINE_WAIT_MONTHS, HEADLINE_RESULT_MONTHS = 3, 12
 # ASSUMED yearly cash yield while waiting (e.g. 3% = 0.03)            
