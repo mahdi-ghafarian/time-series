@@ -53,11 +53,11 @@ The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the
 | Section | Content |
 |---|---|
 | 1. Today | Current drawdown and the deepest level already signalled, as of the last price date |
-| 2. Choose a case | Yellow cells: drawdown level, result period, further drop and longest wait, used by sections 3 to 5; the result period also drives 5b |
+| 2. Choose a case | Yellow cells: drawdown level, result period, further drop and longest wait, used by sections 3 to 5; the result period also drives 5b, which has its own wait drop-down |
 | 3. Value of waiting | Average, number of cases and share of cases where waiting won, for each further drop and wait |
 | 4. What happens next | Chance of a further fall; fall first, rise first or neither (same size both ways); days to the lower price; cost when it never came; chance of regaining the old high |
 | 5. Entry rules | The four rules side by side, including 5th percentile and worst case |
-| 5b. Value of waiting maps | One table for each longest wait: drawdown levels as rows, further drops as columns, average value of waiting in the cells, with a case count per row. Green = waiting did better, red = buying now did better (colour is capped at ±50%); grey italic rows have fewer than 10 cases; `n/a` = no cases, or a wait longer than the result period |
+| 5b. Value of waiting map | One table with its own longest-wait drop-down: drawdown levels as rows, further drops as columns, average value of waiting in the cells, with a case count per row. Green = waiting did better, red = buying now did better (colour is capped at ±50%); grey italic rows have fewer than 10 cases; `n/a` = no cases, or a wait longer than the result period |
 | 6. Every level | Buy-now results and value of waiting for each drawdown level, with an any-day baseline for the mean, median and % positive |
 | 7. Robustness | Earlier and later half of the cases, and without the 3 deepest crashes |
 | 8. Episodes | Dates, depth and duration of each fall |
@@ -113,7 +113,7 @@ Trust a result more when there are many cases, neighbouring grid cells agree and
 | 1 | The last price date in the data |
 | 3 and 4 | Yellow drawdown level and result period; all further drops and waits are shown |
 | 5 | All four yellow cells |
-| 5b | Yellow result period only; all drawdown levels, further drops and waits are shown |
+| 5b | Yellow result period and the map's own wait drop-down; all drawdown levels and further drops are shown |
 | 6 and 7 | Fixed headline wait and result period (`HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS`; 3 and 12 months), whatever is selected |
 
 ## Cautions
@@ -145,4 +145,4 @@ Cash earns the yearly rate in `CASH_RATE` while waiting (currently 0%). Signals 
 
 ## Testing status
 
-Run on slices of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`). The cells of the value of waiting maps (5b) matched a separate calculation from the data tab after recalculating in LibreOffice. Not every section was independently recalculated. Not tested in Microsoft Excel.
+Run on slices of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`). The cells of the value of waiting map (5b) matched a separate calculation from the data tab after recalculating in LibreOffice. Not every section was independently recalculated. Not tested in Microsoft Excel.
