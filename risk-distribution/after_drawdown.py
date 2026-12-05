@@ -21,17 +21,24 @@ from openpyxl.worksheet.formula import ArrayFormula
 from prices import load_prices
 
 # ---------------- SETTINGS (edit these) ----------------
-TICKER = "BTC-USD"                        # used when run on its own
+# used when run on its own
+TICKER = "BTC-USD"                        
 # drawdown levels X when run on its own (inside the full report: STOP_LEVELS in risk_distribution.py)
 LEVELS =  list(range(0.05, 0.05, 0.50))
 # y: further fall from the signal close (also the rebound z)
-FURTHER_DROPS = list(range(0.05, 0.05, 0.50)) 
-WAIT_MONTHS = [1, 3, 6, 12]               # T: longest wait; then buy anyway
-RESULT_MONTHS = [12, 36, 60]              # H: results measured this long after the signal
-HEAD_WAIT, HEAD_RESULT = 3, 12            # headline T and H (must be in the lists above)
-CASH = 0.03                               # ASSUMED yearly cash yield while waiting
-MIN_CASES = 10                            # fewer cases than this is flagged
-CRASHES = 3                               # deepest episodes left out in the robustness check
+FURTHER_DROPS = list(range(0.05, 0.05, 0.50))
+# T: longest wait; then buy anyway 
+WAIT_MONTHS = [1, 3, 6, 12] 
+# H: results measured this long after the signal              
+RESULT_MONTHS = [12, 36, 60]
+# headline T and H (must be in the lists above)            
+HEAD_WAIT, HEAD_RESULT = 3, 12
+# ASSUMED yearly cash yield while waiting (e.g. 3% = 0.03)            
+CASH = 0.0
+# fewer cases than this is flagged                             
+MIN_CASES = 10
+# deepest episodes left out in the robustness check                            
+CRASHES = 3                               
 # -------------------------------------------------------
 
 PCT = '0.0%;-0.0%;0.0%'
