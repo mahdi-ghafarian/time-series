@@ -658,6 +658,32 @@ The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the
 | 7. Robustness | Earlier and later half of the cases, and without the 3 deepest crashes |
 | 8. Episodes | Dates, depth and duration of each fall |
 
+#### What value of waiting means
+
+How much better or worse off you would be by waiting for a lower price instead of buying at the signal. Both choices start with the same money and are valued on the same date.
+
+```text
+Value of waiting = return if you waited - return if you bought now
+```
+
+Positive means waiting did better, negative means buying now did better.
+
+**Example (made-up prices, $1,000):** the signal price is 100 and the price 12 months later is 120. You wait for a 20% drop.
+
+| | Buy now | Wait: drop to 80 arrives | Wait: no drop, buy at 110 at the deadline |
+|---|---|---|---|
+| Value at month 12 | $1,200 | $1,500 | $1,091 |
+| Return | +20% | +50% | +9.1% |
+| Value of waiting | | +30% | -10.9% |
+
+Each cell in section 3a is the average of this figure over all past cases. A value of +30% is not a 30% return (both choices may have lost money), not the share of cases where waiting won (see 3c), and not an expected future gain. The examples assume cash earns 0% while waiting; a higher `CASH_RATE` adds interest to the waiting choice.
+
+#### What the wait columns (1M, 3M, 6M, 12M) mean
+
+Each column is the **longest** you wait for the lower price. The result date stays the same: the selected number of months after the signal. If the drop has not arrived by the deadline, you buy at the deadline price. With a 12-month wait and a 12-month result, a miss means the money stays in cash for the whole period.
+
+Columns differ because a longer wait gives the drop more time to arrive, and changes when and at what price you buy if it does not. A longer wait is not always better. Compare 4a (how often the drop arrived) with 4f (what a miss cost).
+
 #### Interpreting the results
 
 Pick a case in the yellow cells, then ask these in order:
