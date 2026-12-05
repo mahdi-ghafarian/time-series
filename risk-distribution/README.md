@@ -304,7 +304,7 @@ For stops, read in this order: **depth → after the hit → effect of the stop 
 | [MAE Analysis](#42-mae-analysis) | How far prices fell below entry | Always |
 | [Drawdown Analysis](#43-drawdown-analysis) | How far prices fell from a high | Always |
 | [After the Hit](#44-after-the-hit) | What happened after a level was reached | Always (part 1 needs the stop holding period) |
-| [After Drawdown](#418-after-drawdown) | Buy now or wait, after a fall from the all-time high | When at least one case is complete |
+| [After Drawdown](#418-after-drawdown) | Buy now or wait, after a fall from the all-time high | Switch on, and at least one case is complete |
 | [After Drawdown Data](#418-after-drawdown) | One row per signal and combination of H, T and y | With After Drawdown |
 | [Stop Analysis](#45-stop-analysis) | Effect of fixed and trailing stops | Stop holding period included |
 | [Stop Stress Tests](#411-stop-lab-tabs) | Worse execution and tail concentration | Stop lab on |
@@ -606,6 +606,8 @@ Both tabs contain **values calculated by the script**, not formulas. There is no
 
 **Question:** the market is X% below its all-time high. Buy now, or wait?
 
+**On/off switch:** `RUN_AFTER_DRAWDOWN` in `risk_distribution.py` (default `True`). For a single run use `--after-drawdown` or `--no-after-drawdown`. When off, After Drawdown and After Drawdown Data are not created. `after_drawdown.py` must stay in the folder either way.
+
 **Signal:** the first daily close X or more below the all-time high. It counts once per episode and resets when the old high is regained. X uses `STOP_LEVELS`.
 
 | Term | Meaning |
@@ -762,6 +764,7 @@ Edit these near the top of `risk_distribution.py`, save, and run again.
 | `TICKER` | `"NVDA"` | Default symbol |
 | `HOLDING_MONTHS` | `[1, 3, 6, 12, 24, 36, 60, 120]` | Holding periods, as positive whole months |
 | `STOP_MONTHS` | `12` | Holding period for stop and target analysis; must also be in `HOLDING_MONTHS` |
+| `RUN_AFTER_DRAWDOWN` | `True` | Create the After Drawdown sheets (`--after-drawdown` / `--no-after-drawdown`) |
 | `STOP_LEVELS` | `[0.05, ... 0.70]` | Stop distances as decimals (`0.10` = 10%), for the loss, "being down" and drawdown rows on Risk Summary, MAE Analysis, Drawdown Analysis, After the Hit, Stop Analysis and the stop testing lab |
 | `TARGET_LEVELS` | `[0.05, ... 2.00]` | Target gains above entry as decimals (`1.00` = 100%), for the target tabs, First Hit and Stop-Target Analysis. Any value above 0; sorted, repeats removed |
 | `MA_FILTER` | `"all"` | Entry filter: `"all"`, `"above"` or `"below"` ([section 3.9](#39-moving-average-entry-filter)) |

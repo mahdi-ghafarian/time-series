@@ -44,6 +44,8 @@ MA_PERIOD = 200
 
 # switch for the stop testing lab: True = run, False = skip
 RUN_STOP_LAB = False 
+# switch for the After Drawdown sheets (buy now or wait): True = run, False = skip
+RUN_AFTER_DRAWDOWN = True
 # your loss limit for the stop scorecard. CHANGE to suit you            
 MAX_CVAR = 0.50  
 # per block length; 0 switches the bootstrap off                
@@ -1035,7 +1037,8 @@ def add_stop_target(wb, dates, p, sp, stops, targets, subtitle="full history"):
 
 
 def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES,
-          run_lab=RUN_STOP_LAB, ma_filter=MA_FILTER, ma_period=MA_PERIOD):
+          run_lab=RUN_STOP_LAB, ma_filter=MA_FILTER, ma_period=MA_PERIOD,
+          run_after_drawdown=RUN_AFTER_DRAWDOWN):
     dates, p = prices.index, prices.values
     levels = check_levels(STOP_LEVELS)
     targets = sorted(set(TARGET_LEVELS))
@@ -1320,7 +1323,10 @@ def build(prices, name, source, out, max_cvar=MAX_CVAR, reps=BOOTSTRAP_RESAMPLES
         hits = add_stop_analysis(wb, dates, p, starts[STOP_MONTHS], cols[STOP_MONTHS][0], levels,
                                  subtitle)
     add_after_hit(wb, holds, rng, levels, starts.get(STOP_MONTHS), hits, subtitle)
-    add_after_drawdown(wb, dates, p, levels)
+    if run_after_drawdown:
+        add_after_drawdown(wb, dates, p, levels)
+    else:
+        print("After Drawdown: OFF (use --after-drawdown to run it)")
     if STOP_MONTHS in holds:
         if run_lab:
             add_stop_lab(wb, dates, p, starts[STOP_MONTHS], STOP_MONTHS, max_cvar, reps,
@@ -1357,6 +1363,8 @@ if __name__ == "__main__":
                     help="bootstrap resamples per block length (0 = off)")
     ap.add_argument("--stop-lab", action=argparse.BooleanOptionalAction, default=RUN_STOP_LAB,
                     help="run (--stop-lab) or skip (--no-stop-lab) the stop testing lab")
+    ap.add_argument("--after-drawdown", action=argparse.BooleanOptionalAction, default=RUN_AFTER_DRAWDOWN,
+                    help="run (--after-drawdown) or skip (--no-after-drawdown) the After Drawdown sheets")
     ap.add_argument("--ma-filter", choices=["all", "above", "below"], type=str.lower, default=MA_FILTER,
                     help="which entry days to test: all, above the MA, or below (at/below) it")
     ap.add_argument("--ma-period", type=int, default=MA_PERIOD,
@@ -1377,4 +1385,5 @@ if __name__ == "__main__":
     if out.parent == Path("."):          # bare file name -> results folder
         out = RESULTS_DIR / out
     out.parent.mkdir(parents=True, exist_ok=True)
-    build(series, label, src, out, a.max_cvar, a.bootstrap, a.stop_lab, a.ma_filter, a.ma_period)
+    build(series, label, src, out, a.max_cvar, a.bootstrap, a.stop_lab, a.ma_filter, a.ma_period,
+          a.after_drawdown)
