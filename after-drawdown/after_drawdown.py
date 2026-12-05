@@ -25,7 +25,7 @@ from prices import load_prices
 TICKER = "BTC-USD"                        
 # fall from the all-time high that triggers a signal
  # 5% to 75% in 5% steps
-DRAWDOWN_LEVELS = (np.arange(5, 80, 5) / 100).tolist()  
+DRAWDOWN_LEVELS = (np.arange(5, 100, 5) / 100).tolist()  
 # further fall from the signal close (also the rebound size)
 # 5% to 75% in 5% steps
 FURTHER_DROPS = (np.arange(5, 80, 5) / 100).tolist()   
