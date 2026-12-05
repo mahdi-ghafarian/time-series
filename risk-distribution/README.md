@@ -281,7 +281,7 @@ The two sale rules are not symmetrical. A stop includes any overshoot against yo
 | How did holding periods **end**? | Risk Summary, Distribution, Worst Periods |
 | **How deep** did prices fall on the way? | MAE Analysis (from entry), Drawdown Analysis (from a high) |
 | **Once a level was reached, what happened next?** | After the Hit |
-| **The market is X% below its high: buy now or wait?** | After Drawdown |
+| **The market is some % below its high: buy now or wait?** | After Drawdown |
 | How did a stop affect results **across all windows**? | Stop Analysis |
 | Does a stop choice survive harder tests? | The five stop lab tabs |
 | **How high** did prices go, and how much was given back? | MFE Analysis |
@@ -306,7 +306,7 @@ For stops, read in this order: **depth → after the hit → effect of the stop 
 | [Drawdown Analysis](#43-drawdown-analysis) | How far prices fell from a high | Always |
 | [After the Hit](#44-after-the-hit) | What happened after a level was reached | Always (part 1 needs the stop holding period) |
 | [After Drawdown](#418-after-drawdown) | Buy now or wait, after a fall from the all-time high | Switch on, and at least one case is complete |
-| [After Drawdown Data](#418-after-drawdown) | One row per signal and combination of H, T and y | With After Drawdown |
+| [After Drawdown Data](#418-after-drawdown) | One row per signal and combination of result period, wait and further drop | With After Drawdown |
 | [Stop Analysis](#45-stop-analysis) | Effect of fixed and trailing stops | Stop holding period included |
 | [Stop Stress Tests](#411-stop-lab-tabs) | Worse execution and tail concentration | Stop lab on |
 | [Stop Periods & Crises](#411-stop-lab-tabs) | Results by decade and without major crises | Stop lab on |
@@ -605,7 +605,7 @@ Both tabs contain **values calculated by the script**, not formulas. There is no
 
 ### 4.18 After Drawdown
 
-**Question:** the market is X% below its all-time high. Buy now, or wait?
+**Question:** the market is some % below its all-time high. Buy now, or wait?
 
 **Run on its own** (only these tabs plus a short Notes tab):
 
@@ -615,38 +615,39 @@ python after_drawdown.py --ticker ^GSPC
 python after_drawdown.py --csv prices.csv
 ```
 
-The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the name. On its own, the ticker and X levels come from `TICKER` and `LEVELS` in `after_drawdown.py`. In the full report, the ticker is the report's and X uses `STOP_LEVELS`.
+The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the name. On its own, the ticker and drawdown levels come from `TICKER` and `DRAWDOWN_LEVELS` in `after_drawdown.py`. In the full report, the ticker is the report's and the drawdown levels are `STOP_LEVELS`.
 
 **On/off switch (full report):** `RUN_AFTER_DRAWDOWN` in `risk_distribution.py` (default `True`). For a single run use `--after-drawdown` or `--no-after-drawdown`. When off, After Drawdown and After Drawdown Data are not created. `after_drawdown.py` must stay in the folder either way.
 
-**Signal:** the first daily close X or more below the all-time high. It counts once per episode and resets when the old high is regained.
+**Signal:** the first daily close at the drawdown level or more below the all-time high. It counts once per episode and resets when the old high is regained.
 
 | Term | Meaning |
 |---|---|
-| y | Further fall measured from the **signal close**. X = 20% and y = 10% is 28% below the high |
-| T | Longest wait, in months |
-| H | Results are measured this many months after the signal, the same end date for every rule |
+| Drawdown level | Fall from the all-time high that triggers the signal |
+| Further drop | Extra fall measured from the **signal close**. A 20% drawdown level and a 10% further drop is 28% below the high |
+| Longest wait | Months you are willing to wait (`WAIT_MONTHS`) |
+| Result after | Results are measured this many months after the signal, the same end date for every rule (`RESULT_MONTHS`) |
 | Buy now | Invest at the signal close |
-| Wait for lower | Buy at the first close y or more below the signal close; otherwise at the end of T |
+| Wait for lower | Buy at the first close lower than the signal close by the further drop or more; otherwise when the wait ends |
 | Half and half | Half now, half by the wait rule |
-| Wait for rebound | Buy at the first close y above the lowest close since the signal; otherwise at the end of T |
+| Wait for rebound | Buy at the first close above the lowest close since the signal by the further drop; otherwise when the wait ends |
 | Value of waiting | Return on the money if waiting minus return if buying now. Above 0 = waiting did better |
-| MAE / MFE | Lowest / highest close from the signal to H, relative to the signal close |
+| MAE / MFE | Lowest / highest close from the signal to the result date, relative to the signal close |
 
 | Section | Content |
 |---|---|
 | 1. Today | Current drawdown and the deepest level already signalled, as of the last price date |
-| 2. Choose a case | Yellow cells: X, H, y and T, used by sections 3 to 5 |
-| 3. Value of waiting | Average, number of cases and share of cases where waiting won, for each y and T |
-| 4. What happens next | Chance of a further fall; fall first, rise first or neither (same y both ways); days to the lower price; cost when it never came; chance of regaining the old high |
+| 2. Choose a case | Yellow cells: drawdown level, result period, further drop and longest wait, used by sections 3 to 5 |
+| 3. Value of waiting | Average, number of cases and share of cases where waiting won, for each further drop and wait |
+| 4. What happens next | Chance of a further fall; fall first, rise first or neither (same size both ways); days to the lower price; cost when it never came; chance of regaining the old high |
 | 5. Entry rules | The four rules side by side, including 5th percentile and worst case |
-| 6. Every level | Buy-now results and value of waiting for each X, with an any-day baseline for the mean, median and % positive |
+| 6. Every level | Buy-now results and value of waiting for each drawdown level, with an any-day baseline for the mean, median and % positive |
 | 7. Robustness | Earlier and later half of the cases, and without the 3 deepest crashes |
 | 8. Episodes | Dates, depth and duration of each fall |
 
 **Reading it:** check the number of cases first; fewer than 10 is flagged `FEW CASES`. Trust a result more if its sign holds across section 7 and neighbouring grid cells. With this many combinations, some will look good by chance.
 
-**Notes:** cash earns an assumed 3% a year while waiting. Signals without a complete H period are left out, so recent episodes may be missing from longer horizons. Cases at different X come from the same episodes, and their H periods can overlap. The MA filter is not applied. Daily closes only; no costs or taxes. Settings are at the top of `after_drawdown.py`; after changing them or the prices, re-run the script. Sections 3 to 5 are live formulas on After Drawdown Data; sections 1 and 6 to 8 are stored values.
+**Notes:** cash earns the yearly rate in `CASH_RATE` while waiting (currently 0%). Signals without a complete result period are left out, so recent episodes may be missing from longer horizons. Cases at different drawdown levels come from the same episodes, and their result periods can overlap. The MA filter is not applied. Daily closes only; no costs or taxes. Settings are at the top of `after_drawdown.py`; after changing them or the prices, re-run the script. Sections 3 to 5 are live formulas on After Drawdown Data; sections 1 and 6 to 8 are stored values.
 
 ---
 
@@ -855,7 +856,7 @@ Blue text marks stored values, such as prices, bin settings and script-calculate
 - **First Hit and Stop-Target Analysis:** on simulated prices with all entries (stop lab on), rising prices, falling prices, and 200-day `above` and `below`, every grid cell for all pairs matched a separate day-by-day calculation, as did the link between mean change and the two benefits. The stop-alone and target-alone cells matched the Excel formulas on Stop Analysis and Target Analysis, recalculated in LibreOffice. Existing tabs other than Notes were unchanged. In the test environment, a run with the lab off on 6,500 simulated prices took about 26 seconds.
 - A run with 1,000 resamples on about 8,800 simulated prices took about 2.5 minutes in the 2-CPU test environment.
 - Selected layouts and charts were checked visually in LibreOffice. The workbook has **not** been tested in Microsoft Excel.
-- **After Drawdown:** run on the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`, 1927 to 2025) with the lab off, taking under 2 minutes. For X = 20%, y = 10%, T = 3 and H = 12, the case count, mean buy-now return and mean value of waiting matched a separate calculation. Other cells were not independently recalculated. Not tested in Microsoft Excel.
+- **After Drawdown:** run on the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`, 1927 to 2025) with the lab off, taking under 2 minutes. For a 20% drawdown level, 10% further drop, 3-month wait and 12-month result, the case count, mean buy-now return and mean value of waiting matched a separate calculation. Other cells were not independently recalculated. Not tested in Microsoft Excel.
 
 ---
 

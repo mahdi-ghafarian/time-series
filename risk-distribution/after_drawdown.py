@@ -1,5 +1,5 @@
 """
-After Drawdown: the market is X% below its all-time high. Buy now, or wait?
+After Drawdown: the market is some % below its all-time high. Buy now, or wait?
 Runs on its own, or as part of risk_distribution.py. Keep prices.py in the same folder.
 
 Run:  python after_drawdown.py                       (settings below)
@@ -23,22 +23,22 @@ from prices import load_prices
 # ---------------- SETTINGS (edit these) ----------------
 # used when run on its own
 TICKER = "BTC-USD"                        
-# drawdown levels X when run on its own (inside the full report: STOP_LEVELS in risk_distribution.py)
-LEVELS =  list(range(0.05, 0.05, 0.50))
-# y: further fall from the signal close (also the rebound z)
-FURTHER_DROPS = list(range(0.05, 0.05, 0.50))
-# T: longest wait; then buy anyway 
+# drawdown levels when run on its own (inside the full report: STOP_LEVELS in risk_distribution.py)
+DRAWDOWN_LEVELS = [i / 100 for i in range(5, 55, 5)]   # 5% to 50% in 5% steps
+# further fall from the signal close (also the rebound size)
+FURTHER_DROPS = [i / 100 for i in range(5, 55, 5)]   # 5% to 50% in 5% steps
+# longest wait, in months; then buy anyway 
 WAIT_MONTHS = [1, 3, 6, 12] 
-# H: results measured this long after the signal              
+# results measured this many months after the signal              
 RESULT_MONTHS = [12, 36, 60]
-# headline T and H (must be in the lists above)            
-HEAD_WAIT, HEAD_RESULT = 3, 12
+# headline wait and result period (must be in the lists above)            
+HEADLINE_WAIT_MONTHS, HEADLINE_RESULT_MONTHS = 3, 12
 # ASSUMED yearly cash yield while waiting (e.g. 3% = 0.03)            
-CASH = 0.0
+CASH_RATE = 0.0
 # fewer cases than this is flagged                             
 MIN_CASES = 10
 # deepest episodes left out in the robustness check                            
-CRASHES = 3                               
+CRASHES_EXCLUDED = 3                               
 # -------------------------------------------------------
 
 PCT = '0.0%;-0.0%;0.0%'
@@ -60,11 +60,11 @@ def episodes(p):
     return out
 
 
-def signals(p, eps, x):
-    """First close x or more below the peak, once per episode: (episode number, row)."""
+def signals(p, eps, drawdown_level):
+    """First close at least drawdown_level below the peak, once per episode: (episode number, row)."""
     out = []
     for k, (a, b, _) in enumerate(eps):
-        hit = np.flatnonzero(p[a:b] / p[a] - 1 <= -x + 1e-12)
+        hit = np.flatnonzero(p[a:b] / p[a] - 1 <= -drawdown_level + 1e-12)
         if len(hit):
             out.append((k, a + int(hit[0])))
     return out
@@ -78,14 +78,14 @@ def row_on(dates, s, months):
     return int(dates.searchsorted(target, side="right")) - 1
 
 
-def case(dates, p, peak, s, y, d, e):
-    """One signal at row s: wait until row d at the latest, measure at row e."""
+def case(dates, p, peak, s, drop, deadline_row, end_row):
+    """One signal at row s: wait until deadline_row at the latest, measure at end_row."""
     def wealth(j):      # 1 unit of money: cash until row j, then invested until row e
-        return (1 + CASH) ** ((dates[j] - dates[s]).days / 365.25) * p[e] / p[j]
+        return (1 + CASH_RATE) ** ((dates[j] - dates[s]).days / 365.25) * p[end_row] / p[j]
 
-    w = p[s + 1:d + 1]
-    low = np.flatnonzero(w <= p[s] * (1 - y) + 1e-9)
-    up = np.flatnonzero(w >= p[s] * (1 + y) - 1e-9)
+    w = p[s + 1:deadline_row + 1]
+    low = np.flatnonzero(w <= p[s] * (1 - drop) + 1e-9)
+    up = np.flatnonzero(w >= p[s] * (1 + drop) - 1e-9)
     back = np.flatnonzero(w >= p[peak])
     jl = s + 1 + int(low[0]) if len(low) else None
     first = "Neither"
@@ -93,10 +93,10 @@ def case(dates, p, peak, s, y, d, e):
         first = "Fall"
     elif len(up):
         first = "Rise"
-    reb = np.flatnonzero(w >= np.minimum.accumulate(p[s:d + 1])[1:] * (1 + y) - 1e-9)
+    reb = np.flatnonzero(w >= np.minimum.accumulate(p[s:deadline_row + 1])[1:] * (1 + drop) - 1e-9)
     now = wealth(s) - 1
-    wait = wealth(jl if jl is not None else d) - 1
-    rebound = wealth(s + 1 + int(reb[0]) if len(reb) else d) - 1
+    wait = wealth(jl if jl is not None else deadline_row) - 1
+    rebound = wealth(s + 1 + int(reb[0]) if len(reb) else deadline_row) - 1
     return dict(filled=int(jl is not None), days=(dates[jl] - dates[s]).days if jl is not None else None,
                 first=first, regained=int(len(back) > 0), now=now, wait=wait, split=(now + wait) / 2,
                 rebound=rebound, diff=wait - now, dsplit=(wait - now) / 2, dreb=rebound - now)
@@ -105,31 +105,33 @@ def case(dates, p, peak, s, y, d, e):
 def all_cases(dates, p, levels):
     eps = episodes(p)
     rows = []
-    for x in levels:
-        for k, s in signals(p, eps, x):
-            for h in RESULT_MONTHS:
-                e = row_on(dates, s, h)
-                if e is None:
+    for level in levels:
+        for k, s in signals(p, eps, level):
+            for horizon in RESULT_MONTHS:
+                end_row = row_on(dates, s, horizon)
+                if end_row is None:
                     continue
-                path = p[s:e + 1] / p[s] - 1
-                for t in WAIT_MONTHS:
-                    d = row_on(dates, s, t)
-                    if t > h or d is None:
+                path = p[s:end_row + 1] / p[s] - 1
+                for wait_months in WAIT_MONTHS:
+                    deadline_row = row_on(dates, s, wait_months)
+                    if wait_months > horizon or deadline_row is None:
                         continue
-                    for y in FURTHER_DROPS:
-                        c = case(dates, p, eps[k][0], s, y, d, e)
-                        c.update(X=x, H=h, T=t, y=y, episode=k, date=dates[s],
+                    for drop in FURTHER_DROPS:
+                        c = case(dates, p, eps[k][0], s, drop, deadline_row, end_row)
+                        c.update(drawdown_level=level, result_months=horizon,
+                                 wait_months=wait_months, further_drop=drop,
+                                 episode=k, date=dates[s],
                                  mae=float(path.min()), mfe=float(path.max()))
                         rows.append(c)
-    cols = ["X", "H", "T", "y", "episode", "date", "filled", "days", "first", "regained", "now",
+    cols = ["drawdown_level", "result_months", "wait_months", "further_drop", "episode", "date", "filled", "days", "first", "regained", "now",
             "wait", "split", "rebound", "diff", "dsplit", "dreb", "mae", "mfe"]
     return eps, pd.DataFrame(rows, columns=cols)
 
 
 def add_after_drawdown(wb, dates, p, levels):
-    for v, allowed in ((HEAD_WAIT, WAIT_MONTHS), (HEAD_RESULT, RESULT_MONTHS)):
+    for v, allowed in ((HEADLINE_WAIT_MONTHS, WAIT_MONTHS), (HEADLINE_RESULT_MONTHS, RESULT_MONTHS)):
         if v not in allowed:
-            raise SystemExit("After Drawdown: headline settings must be in the T and H lists.")
+            raise SystemExit("After Drawdown: headline settings must be in WAIT_MONTHS and RESULT_MONTHS.")
     eps, df = all_cases(dates, p, levels)
     if df.empty:
         print("After Drawdown: skipped, no completed cases.")
@@ -158,8 +160,8 @@ def add_after_drawdown(wb, dates, p, levels):
             ws.cell(r, c).fill = PatternFill("solid", fgColor="D9E1F2")
 
     # ---- data sheet ----
-    names = ["X", "H months", "T months", "y", "Episode", "Signal date", "Fell y in time",
-             "Days to fall", "First: fall y / rise y", "Regained peak within T", "Buy now",
+    names = ["Drawdown level", "Result months", "Wait months", "Further drop", "Episode", "Signal date", "Fell further in time",
+             "Days to fall", "First: further fall / equal rise", "Regained peak within wait", "Buy now",
              "Wait for lower", "Half and half", "Wait for rebound", "Wait - now", "Split - now",
              "Rebound - now", "MAE (buy now)", "MFE (buy now)"]
     head(data, 1, names)
@@ -184,10 +186,10 @@ def add_after_drawdown(wb, dates, p, levels):
 
     put(ws, 1, 1, "After Drawdown: buy now, or wait?").font = Font(name="Arial", bold=True, size=14)
     for r, text in enumerate([
-            "Signal = first daily close X or more below the all-time high, once per episode. "
+            "Signal = first daily close at the chosen drawdown or more below the all-time high, once per episode. "
             "Full price history (the MA filter is not applied here).",
-            f"Wait for lower: buy at the first close y or more below the SIGNAL close; if none within T, "
-            f"buy at the end of T. Cash earns {CASH:.0%} a year (assumed).",
+            f"Wait for lower: buy at the first close lower than the SIGNAL close by the further drop or more; "
+            f"if none within the longest wait, buy when it ends. Cash earns {CASH_RATE:.0%} a year (assumed).",
             "Value of waiting = ending wealth if waiting minus if buying now, same end date "
             "(% of the money invested). Above 0 = waiting did better.",
             f"Few cases = weak evidence (flagged below {MIN_CASES}). Historical results, not forecasts. "
@@ -198,7 +200,7 @@ def add_after_drawdown(wb, dates, p, levels):
     peak = int(np.flatnonzero(p == np.maximum.accumulate(p))[-1])
     now_dd = p[-1] / p[peak] - 1
     deepest = p[peak:].min() / p[peak] - 1
-    reached = [x for x in levels if deepest <= -x + 1e-12]
+    reached = [level for level in levels if deepest <= -level + 1e-12]
     title(7, "1. Today")
     for r, (a, v, fmt) in enumerate([
             ("Last price date", dates[-1].to_pydatetime(), "yyyy-mm-dd"),
@@ -211,10 +213,10 @@ def add_after_drawdown(wb, dates, p, levels):
 
     # ---- 2. chosen case (live formulas) ----
     title(14, "2. Choose a case (yellow cells)")
-    default_x = max(reached) if reached else (0.20 if 0.20 in levels else levels[0])
-    choices = [("Drawdown X", default_x, levels, PCT), ("Result after H months", HEAD_RESULT, RESULT_MONTHS, "0"),
-               ("Further drop y (sections 4-5)", 0.10 if 0.10 in FURTHER_DROPS else FURTHER_DROPS[0], FURTHER_DROPS, PCT),
-               ("Longest wait T months (section 5)", HEAD_WAIT, WAIT_MONTHS, "0")]
+    default_level = max(reached) if reached else (0.20 if 0.20 in levels else levels[0])
+    choices = [("Drawdown level", default_level, levels, PCT), ("Result after (months)", HEADLINE_RESULT_MONTHS, RESULT_MONTHS, "0"),
+               ("Further drop (section 5)", 0.10 if 0.10 in FURTHER_DROPS else FURTHER_DROPS[0], FURTHER_DROPS, PCT),
+               ("Longest wait in months (section 5)", HEADLINE_WAIT_MONTHS, WAIT_MONTHS, "0")]
     for r, (a, v, options, fmt) in enumerate(choices, 15):
         put(ws, r, 1, a)
         cell = put(ws, r, 2, v, fmt, bold=True)
@@ -223,47 +225,48 @@ def add_after_drawdown(wb, dates, p, levels):
         ws.add_data_validation(dv)
         dv.add(cell)
 
-    def crit(t, y):
-        return f'{col("X")},$B$15,{col("H months")},$B$16,{col("T months")},{t},{col("y")},{y}'
+    def crit(wait, drop):
+        return f'{col("Drawdown level")},$B$15,{col("Result months")},$B$16,{col("Wait months")},{wait},{col("Further drop")},{drop}'
 
-    def count(t, y, extra=""):
-        return f"COUNTIFS({crit(t, y)}{extra})"
+    def count(wait, drop, extra=""):
+        return f"COUNTIFS({crit(wait, drop)}{extra})"
 
     def grid(r, text, formula, fmt):
         title(r, text)
-        head(ws, r + 1, ["Further drop y \\ wait T"] + [f"{t}M" for t in WAIT_MONTHS])
-        for i, y in enumerate(FURTHER_DROPS):
+        head(ws, r + 1, ["Further drop \\ longest wait"] + [f"{wait}M" for wait in WAIT_MONTHS])
+        for i, drop in enumerate(FURTHER_DROPS):
             rr = r + 2 + i
-            put(ws, rr, 1, y, PCT, bold=True)
-            for j, t in enumerate(WAIT_MONTHS):
-                put(ws, rr, 2 + j, f'=IFERROR({formula(t, f"$A{rr}")},"n/a")', fmt)
+            put(ws, rr, 1, drop, PCT, bold=True)
+            for j, wait in enumerate(WAIT_MONTHS):
+                put(ws, rr, 2 + j, f'=IFERROR({formula(wait, f"$A{rr}")},"n/a")', fmt)
         return r + len(FURTHER_DROPS) + 3
 
     r = grid(20, "3a. Value of waiting for a lower price (average)",
-             lambda t, y: f'AVERAGEIFS({col("Wait - now")},{crit(t, y)})', PCT)
-    r = grid(r, "3b. Cases behind each cell", lambda t, y: count(t, y), "0")
+             lambda wait, drop: f'AVERAGEIFS({col("Wait - now")},{crit(wait, drop)})', PCT)
+    r = grid(r, "3b. Cases behind each cell", lambda wait, drop: count(wait, drop), "0")
     r = grid(r, "3c. Share of cases where waiting beat buying now",
-             lambda t, y: f'{count(t, y, "," + col("Wait - now") + chr(44) + chr(34) + ">0" + chr(34))}/{count(t, y)}', PCT)
-    r = grid(r, "4a. Chance of falling another y within T",
-             lambda t, y: f'AVERAGEIFS({col("Fell y in time")},{crit(t, y)})', PCT)
-    for label, key in (("4b. Chance of falling y BEFORE rising y", "Fall"),
-                       ("4c. Chance of rising y BEFORE falling y", "Rise"),
-                       ("4d. Chance of neither within T", "Neither")):
-        r = grid(r, label, lambda t, y, k=key:
-                 f'{count(t, y, "," + col("First: fall y / rise y") + ",\"" + k + "\"")}/{count(t, y)}', PCT)
+             lambda wait, drop: f'{count(wait, drop, "," + col("Wait - now") + chr(44) + chr(34) + ">0" + chr(34))}/{count(wait, drop)}', PCT)
+    r = grid(r, "4a. Chance of the further drop within the wait",
+             lambda wait, drop: f'AVERAGEIFS({col("Fell further in time")},{crit(wait, drop)})', PCT)
+    for label, key in (("4b. Chance of falling by that amount BEFORE rising by it", "Fall"),
+                       ("4c. Chance of rising by that amount BEFORE falling by it", "Rise"),
+                       ("4d. Chance of neither within the wait", "Neither")):
+        r = grid(r, label, lambda wait, drop, k=key:
+                 f'{count(wait, drop, "," + col("First: further fall / equal rise") + ",\"" + k + "\"")}/{count(wait, drop)}', PCT)
     r = grid(r, "4e. Average days to the lower price (cases that got there)",
-             lambda t, y: f'AVERAGEIFS({col("Days to fall")},{crit(t, y)},{col("Fell y in time")},1)', "0")
+             lambda wait, drop: f'AVERAGEIFS({col("Days to fall")},{crit(wait, drop)},{col("Fell further in time")},1)', "0")
     r = grid(r, "4f. When the lower price never came: average value of waiting (the cost of missing)",
-             lambda t, y: f'AVERAGEIFS({col("Wait - now")},{crit(t, y)},{col("Fell y in time")},0)', PCT)
-    r = grid(r, "4g. Chance of regaining the old high within T",
-             lambda t, y: f'AVERAGEIFS({col("Regained peak within T")},{crit(t, y)})', PCT)
+             lambda wait, drop: f'AVERAGEIFS({col("Wait - now")},{crit(wait, drop)},{col("Fell further in time")},0)', PCT)
+    r = grid(r, "4g. Chance of regaining the old high within the wait",
+             lambda wait, drop: f'AVERAGEIFS({col("Regained peak within wait")},{crit(wait, drop)})', PCT)
 
-    # ---- 5. rules for the chosen X, H, y, T ----
-    title(r, "5. Entry rules compared (chosen X, H, y and T). Return on the money after H months")
+    # ---- 5. rules for the chosen case ----
+    title(r, "5. Entry rules compared for the chosen case. Return on the money after the result period")
     head(ws, r + 1, ["Rule", "Cases", "Mean", "Median", "% positive", "5th percentile", "Worst",
                      "Mean minus buy now"])
     mask = "*".join(f"({col(n)}={v})" for n, v in
-                    (("X", "$B$15"), ("H months", "$B$16"), ("y", "$B$17"), ("T months", "$B$18")))
+                    (("Drawdown level", "$B$15"), ("Result months", "$B$16"),
+                     ("Further drop", "$B$17"), ("Wait months", "$B$18")))
     base = r + 2
     for i, name in enumerate(["Buy now", "Wait for lower", "Half and half", "Wait for rebound"]):
         rr = base + i
@@ -278,33 +281,33 @@ def add_after_drawdown(wb, dates, p, levels):
             ref = f"{get_column_letter(c)}{rr}"
             put(ws, rr, c, ArrayFormula(ref, f'=IF($B{rr}=0,"n/a",{f})'), fmt)
         put(ws, rr, 8, f'=IFERROR(C{rr}-C${base},"n/a")', PCT)
-    put(ws, base + 4, 1, "Rebound = buy at the first close y above the lowest close since the signal; "
-        "else buy at the end of T.")
+    put(ws, base + 4, 1, "Rebound = buy at the first close above the lowest close since the signal by the further drop; "
+        "else buy when the wait ends.")
     r = base + 6
 
     # ---- 6. headline for every level ----
-    hd = df[(df["T"] == HEAD_WAIT) & (df["H"] == HEAD_RESULT)]
-    title(r, f"6. Every level: wait up to {HEAD_WAIT}M, result after {HEAD_RESULT}M", 11)
-    head(ws, r + 1, ["Drawdown X", "Cases", "Evidence", "Buy now: mean", "Buy now: median",
+    hd = df[(df["wait_months"] == HEADLINE_WAIT_MONTHS) & (df["result_months"] == HEADLINE_RESULT_MONTHS)]
+    title(r, f"6. Every level: wait up to {HEADLINE_WAIT_MONTHS}M, result after {HEADLINE_RESULT_MONTHS}M", 11)
+    head(ws, r + 1, ["Drawdown level", "Cases", "Evidence", "Buy now: mean", "Buy now: median",
                      "Buy now: % positive", "Buy now: median MAE", "Buy now: median MFE"]
-         + [f"Value of waiting for {y:.0%} more" for y in FURTHER_DROPS])
+         + [f"Value of waiting for {drop:.0%} more" for drop in FURTHER_DROPS])
     r += 2
-    for x in levels:
-        g = hd[hd["X"] == x]
-        one = g[g["y"] == FURTHER_DROPS[0]]
+    for level in levels:
+        g = hd[hd["drawdown_level"] == level]
+        one = g[g["further_drop"] == FURTHER_DROPS[0]]
         n = len(one)
-        put(ws, r, 1, x, PCT, bold=True)
+        put(ws, r, 1, level, PCT, bold=True)
         put(ws, r, 2, n, "0", color="0000FF")
         put(ws, r, 3, "none" if n == 0 else "FEW CASES" if n < MIN_CASES else "ok",
             color="C00000" if n < MIN_CASES else "000000")
         if n:
             vals = [one["now"].mean(), one["now"].median(), (one["now"] > 0).mean(),
                     one["mae"].median(), one["mfe"].median()]
-            vals += [g[g["y"] == y]["diff"].mean() for y in FURTHER_DROPS]
+            vals += [g[g["further_drop"] == drop]["diff"].mean() for drop in FURTHER_DROPS]
             for c, v in enumerate(vals, 4):
                 put(ws, r, c, float(v), PCT, color="0000FF")
         r += 1
-    every = [row_on(dates, s, HEAD_RESULT) for s in range(len(p))]
+    every = [row_on(dates, s, HEADLINE_RESULT_MONTHS) for s in range(len(p))]
     allr = np.array([p[e] / p[s] - 1 for s, e in enumerate(every) if e is not None])
     put(ws, r, 1, "Any day (baseline)")
     for c, v in ((4, allr.mean()), (5, np.median(allr)), (6, (allr > 0).mean())):
@@ -313,20 +316,20 @@ def add_after_drawdown(wb, dates, p, levels):
 
     # ---- 7. robustness ----
     depth = {k: p[a:b].min() / p[a] - 1 for k, (a, b, _) in enumerate(eps)}
-    big = sorted(depth, key=depth.get)[:CRASHES]
-    title(r, f"7. Does it hold up? Average value of waiting ({HEAD_WAIT}M wait, {HEAD_RESULT}M result)")
-    head(ws, r + 1, ["Drawdown X", "Further drop y", "All cases", "Earlier half", "Later half",
-                     f"Without {CRASHES} deepest crashes", "Cases", "Cases without crashes"])
+    big = sorted(depth, key=depth.get)[:CRASHES_EXCLUDED]
+    title(r, f"7. Does it hold up? Average value of waiting ({HEADLINE_WAIT_MONTHS}M wait, {HEADLINE_RESULT_MONTHS}M result)")
+    head(ws, r + 1, ["Drawdown level", "Further drop", "All cases", "Earlier half", "Later half",
+                     f"Without {CRASHES_EXCLUDED} deepest crashes", "Cases", "Cases without crashes"])
     r += 2
-    for x in levels:
-        for y in FURTHER_DROPS:
-            g = hd[(hd["X"] == x) & (hd["y"] == y)].sort_values("date")
+    for level in levels:
+        for drop in FURTHER_DROPS:
+            g = hd[(hd["drawdown_level"] == level) & (hd["further_drop"] == drop)].sort_values("date")
             if g.empty:
                 continue
             half = len(g) // 2
             rest = g[~g["episode"].isin(big)]
-            put(ws, r, 1, x, PCT)
-            put(ws, r, 2, y, PCT)
+            put(ws, r, 1, level, PCT)
+            put(ws, r, 2, drop, PCT)
             for c, part in enumerate((g, g.iloc[:half], g.iloc[half:], rest), 3):
                 put(ws, r, c, float(part["diff"].mean()) if len(part) else "n/a", PCT, color="0000FF")
             put(ws, r, 7, len(g), "0", color="0000FF")
@@ -357,11 +360,11 @@ def add_after_drawdown(wb, dates, p, levels):
     return True
 
 
-def build_standalone(prices, name, source, out, levels=LEVELS):
+def build_standalone(prices, name, source, out, levels=DRAWDOWN_LEVELS):
     """A workbook with only the After Drawdown tabs."""
     levels = sorted(set(levels))
     if not levels or not all(0 < v < 1 for v in levels):
-        raise SystemExit("LEVELS must be decimals between 0 and 1 (0.10 = 10%).")
+        raise SystemExit("DRAWDOWN_LEVELS must be decimals between 0 and 1 (0.10 = 10%).")
     wb = Workbook()
     blank = wb.active
     if not add_after_drawdown(wb, prices.index, prices.values, levels):
