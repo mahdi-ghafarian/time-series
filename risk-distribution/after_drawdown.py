@@ -1,16 +1,29 @@
 """
 After Drawdown: the market is X% below its all-time high. Buy now, or wait?
-Used by risk_distribution.py. Keep all the files in the same folder.
+Runs on its own, or as part of risk_distribution.py. Keep prices.py in the same folder.
+
+Run:  python after_drawdown.py                       (settings below)
+      python after_drawdown.py --ticker ^GSPC
+      python after_drawdown.py --csv prices.csv      (Date + 'Adj Close' or 'Close')
 """
+import argparse
+import datetime as dt
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
+from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.formula import ArrayFormula
 
+from prices import load_prices
+
 # ---------------- SETTINGS (edit these) ----------------
-# Drawdown levels X: STOP_LEVELS in risk_distribution.py
+TICKER = "^IXIC"                          # used when run on its own
+# drawdown levels X when run on its own (inside the full report: STOP_LEVELS in risk_distribution.py)
+LEVELS = [0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50]
 FURTHER_DROPS = [0.05, 0.10, 0.15, 0.20]  # y: further fall from the signal close (also the rebound z)
 WAIT_MONTHS = [1, 3, 6, 12]               # T: longest wait; then buy anyway
 RESULT_MONTHS = [12, 36, 60]              # H: results measured this long after the signal
@@ -112,10 +125,11 @@ def add_after_drawdown(wb, dates, p, levels):
     eps, df = all_cases(dates, p, levels)
     if df.empty:
         print("After Drawdown: skipped, no completed cases.")
-        return
-    at = wb.sheetnames.index("After the Hit") + 1
-    ws = wb.create_sheet(SHEET, at)
-    data = wb.create_sheet(DATA, wb.sheetnames.index("Notes"))
+        return False
+    # inside the full report the tabs sit after "After the Hit" and before "Notes"
+    names_now = wb.sheetnames
+    ws = wb.create_sheet(SHEET, names_now.index("After the Hit") + 1 if "After the Hit" in names_now else None)
+    data = wb.create_sheet(DATA, wb.sheetnames.index("Notes") if "Notes" in names_now else None)
 
     def put(sh, r, c, v, fmt=None, bold=False, color="000000"):
         cell = sh.cell(r, c, v)
@@ -332,3 +346,46 @@ def add_after_drawdown(wb, dates, p, levels):
 
     for c, w in enumerate([34, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18], 1):
         ws.column_dimensions[get_column_letter(c)].width = w
+    return True
+
+
+def build_standalone(prices, name, source, out, levels=LEVELS):
+    """A workbook with only the After Drawdown tabs."""
+    levels = sorted(set(levels))
+    if not levels or not all(0 < v < 1 for v in levels):
+        raise SystemExit("LEVELS must be decimals between 0 and 1 (0.10 = 10%).")
+    wb = Workbook()
+    blank = wb.active
+    if not add_after_drawdown(wb, prices.index, prices.values, levels):
+        raise SystemExit("No workbook written.")
+    wb.remove(blank)
+    notes = wb.create_sheet("Notes")
+    for r, (item, detail) in enumerate([
+            ("Instrument", name), ("Data source", source), ("Run date", f"{dt.date.today():%Y-%m-%d}"),
+            ("Prices", f"{prices.index[0]:%Y-%m-%d} to {prices.index[-1]:%Y-%m-%d}")], 1):
+        notes.cell(r, 1, item).font = Font(name="Arial", bold=True)
+        notes.cell(r, 2, detail).font = Font(name="Arial")
+    notes.column_dimensions["A"].width = 18
+    notes.column_dimensions["B"].width = 100
+    for ws in wb.worksheets:
+        ws.page_setup.orientation = "landscape"
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_setup.fitToHeight = 0
+    wb.save(out)
+    print(f"Saved {out}")
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ticker", default=TICKER)
+    ap.add_argument("--csv", help="use a local price file instead of downloading")
+    ap.add_argument("--out", help="output .xlsx name (saved in results/) or a path with folders")
+    a = ap.parse_args()
+    label = a.ticker if not a.csv else (a.ticker if a.ticker != TICKER else "CSV data")
+    series, src = load_prices(a.ticker, a.csv)
+    safe = "".join(ch for ch in label if ch.isalnum() or ch in "-_") or "output"
+    out = Path(a.out or f"after_drawdown_{safe}.xlsx")
+    if out.parent == Path("."):          # bare file name -> results folder
+        out = Path(__file__).resolve().parent / "results" / out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    build_standalone(series, label, src, out)

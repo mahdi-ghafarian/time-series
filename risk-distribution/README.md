@@ -49,7 +49,7 @@ You need Python 3 and these packages:
 pip install -U yfinance pandas openpyxl
 ```
 
-Keep **`risk_distribution.py`, `stop_lab.py` and `after_drawdown.py` in the same folder**.
+Keep **`risk_distribution.py`, `stop_lab.py`, `after_drawdown.py` and `prices.py` in the same folder**.
 
 NumPy is installed with pandas.
 
@@ -85,6 +85,7 @@ your-folder/
 ├── risk_distribution.py
 ├── stop_lab.py
 ├── after_drawdown.py
+├── prices.py
 ├── README.md
 └── results/
     └── risk_distribution_SPY.xlsx
@@ -606,9 +607,19 @@ Both tabs contain **values calculated by the script**, not formulas. There is no
 
 **Question:** the market is X% below its all-time high. Buy now, or wait?
 
-**On/off switch:** `RUN_AFTER_DRAWDOWN` in `risk_distribution.py` (default `True`). For a single run use `--after-drawdown` or `--no-after-drawdown`. When off, After Drawdown and After Drawdown Data are not created. `after_drawdown.py` must stay in the folder either way.
+**Run on its own** (only these tabs plus a short Notes tab):
 
-**Signal:** the first daily close X or more below the all-time high. It counts once per episode and resets when the old high is regained. X uses `STOP_LEVELS`.
+```bash
+python after_drawdown.py                       # TICKER in after_drawdown.py
+python after_drawdown.py --ticker ^GSPC
+python after_drawdown.py --csv prices.csv
+```
+
+The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the name. On its own, the ticker and X levels come from `TICKER` and `LEVELS` in `after_drawdown.py`. In the full report, the ticker is the report's and X uses `STOP_LEVELS`.
+
+**On/off switch (full report):** `RUN_AFTER_DRAWDOWN` in `risk_distribution.py` (default `True`). For a single run use `--after-drawdown` or `--no-after-drawdown`. When off, After Drawdown and After Drawdown Data are not created. `after_drawdown.py` must stay in the folder either way.
+
+**Signal:** the first daily close X or more below the all-time high. It counts once per episode and resets when the old high is regained.
 
 | Term | Meaning |
 |---|---|
@@ -981,7 +992,8 @@ Intraday triggers (daily highs and lows), opening-gap fills, re-entry rules, pro
 | File | Role |
 |---|---|
 | `risk_distribution.py` | Settings, price loading, all window calculations, and every tab outside the stop lab |
-| `after_drawdown.py` | The After Drawdown tabs and their settings |
+| `after_drawdown.py` | The After Drawdown tabs, their settings and the standalone run (`build_standalone`) |
+| `prices.py` | Price loading (`load_prices`), shared by both programs |
 | `stop_lab.py` | The five stop lab tabs, the entry filter (`entry_allowed`, `filter_text`) and its own settings |
 
 ### 12.2 Flow
