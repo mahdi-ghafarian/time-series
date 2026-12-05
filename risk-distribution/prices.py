@@ -1,5 +1,5 @@
 """
-Daily price loading, shared by risk_distribution.py and after_drawdown.py.
+Daily price loading for risk_distribution.py.
 """
 import pandas as pd
 

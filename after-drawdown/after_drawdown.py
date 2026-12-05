@@ -1,6 +1,6 @@
 """
 After Drawdown: the market is some % below its all-time high. Buy now, or wait?
-Runs on its own, or as part of risk_distribution.py. Keep prices.py in the same folder.
+Keep prices.py in the same folder.
 
 Run:  python after_drawdown.py                       (settings below)
       python after_drawdown.py --ticker ^GSPC
@@ -22,10 +22,8 @@ from openpyxl.worksheet.formula import ArrayFormula
 from prices import load_prices
 
 # ---------------- SETTINGS (edit these) ----------------
-# used when run on its own
 TICKER = "BTC-USD"                        
-# drawdown levels when run on its own 
-# (inside the full report: STOP_LEVELS in risk_distribution.py)
+# fall from the all-time high that triggers a signal
  # 5% to 75% in 5% steps
 DRAWDOWN_LEVELS = (np.arange(5, 80, 5) / 100).tolist()  
 # further fall from the signal close (also the rebound size)
@@ -140,10 +138,8 @@ def add_after_drawdown(wb, dates, p, levels):
     if df.empty:
         print("After Drawdown: skipped, no completed cases.")
         return False
-    # inside the full report the tabs sit after "After the Hit" and before "Notes"
-    names_now = wb.sheetnames
-    ws = wb.create_sheet(SHEET, names_now.index("After the Hit") + 1 if "After the Hit" in names_now else None)
-    data = wb.create_sheet(DATA, wb.sheetnames.index("Notes") if "Notes" in names_now else None)
+    ws = wb.create_sheet(SHEET)
+    data = wb.create_sheet(DATA)
 
     def put(sh, r, c, v, fmt=None, bold=False, color="000000"):
         cell = sh.cell(r, c, v)
@@ -191,7 +187,7 @@ def add_after_drawdown(wb, dates, p, levels):
     put(ws, 1, 1, "After Drawdown: buy now, or wait?").font = Font(name="Arial", bold=True, size=14)
     for r, text in enumerate([
             "Signal = first daily close at the chosen drawdown or more below the all-time high, once per episode. "
-            "Full price history (the MA filter is not applied here).",
+            "Uses the full price history.",
             f"Wait for lower: buy at the first close lower than the SIGNAL close by the further drop or more; "
             f"if none within the longest wait, buy when it ends. Cash earns {CASH_RATE:.0%} a year (assumed).",
             "Value of waiting = ending wealth if waiting minus if buying now, same end date "
@@ -402,7 +398,7 @@ def add_after_drawdown(wb, dates, p, levels):
 
 
 def build_standalone(prices, name, source, out, levels=DRAWDOWN_LEVELS):
-    """A workbook with only the After Drawdown tabs."""
+    """Create and save the After Drawdown workbook."""
     levels = sorted(set(levels))
     if not levels or not all(0 < v < 1 for v in levels):
         raise SystemExit("DRAWDOWN_LEVELS must be decimals between 0 and 1 (0.10 = 10%).")
