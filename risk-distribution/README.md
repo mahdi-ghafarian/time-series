@@ -607,6 +607,19 @@ Both tabs contain **values calculated by the script**, not formulas. There is no
 
 **Question:** the market is some % below its all-time high. Buy now, or wait?
 
+#### How it works
+
+1. Daily closing prices are loaded (`prices.py`).
+2. History is split into episodes. An episode starts when the price falls below an all-time high and ends when it regains it.
+3. The signal is the first close in each episode that reaches the drawdown level.
+4. Four entry rules are replayed from that day: buy now, wait for lower, half and half, and wait for rebound.
+5. Every rule is measured on the same later date.
+6. All past cases are summarized in the workbook.
+
+**Example (made-up figures):** the drawdown level is 20%, the further drop 10% and the longest wait 3 months. With a high of 100, the signal is a close at 80 or lower. If it closes at exactly 80, the waiting rule looks for 72 or lower. If buying now returns 15% and waiting returns 22% by the result date, the value of waiting is +7 points.
+
+#### Running it
+
 **Run on its own** (only these tabs plus a short Notes tab):
 
 ```bash
@@ -645,7 +658,39 @@ The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the
 | 7. Robustness | Earlier and later half of the cases, and without the 3 deepest crashes |
 | 8. Episodes | Dates, depth and duration of each fall |
 
-**Reading it:** check the number of cases first; fewer than 10 is flagged `FEW CASES`. Trust a result more if its sign holds across section 7 and neighbouring grid cells. With this many combinations, some will look good by chance.
+#### Interpreting the results
+
+Pick a case in the yellow cells, then ask these in order:
+
+| Question | Section | How to read it |
+|---|---|---|
+| Is there enough evidence? | 3b | Fewer than 10 cases is weak |
+| Did waiting pay on average? | 3a | Positive favors waiting; negative favors buying now |
+| How often did it win? | 3c | A positive average with a low win rate means a few big wins carry it |
+| Did the further drop come? | 4a, 4e | How often, and how many days it took |
+| What did missing it cost? | 4f | Average value of waiting when the lower price never came |
+| How bad could it get? | 5 | Compare the 5th percentile and worst case |
+| Is it consistent? | 7 | The sign should hold across both halves and without the deepest crashes |
+
+A high chance of a further drop does not by itself mean you should wait: the gain when it comes has to outweigh the cost when it does not.
+
+Trust a result more when there are many cases, neighbouring grid cells agree and section 7 holds up. If these conflict, treat it as no clear edge. Half and half is then a compromise, not a proven winner.
+
+#### Which selections affect what
+
+| Section | Driven by |
+|---|---|
+| 1 | The last price date in the data |
+| 3 and 4 | Yellow drawdown level and result period; all further drops and waits are shown |
+| 5 | All four yellow cells |
+| 6 and 7 | Fixed headline wait and result period (`HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS`; 3 and 12 months), whatever is selected |
+
+#### Cautions
+
+- Assets with short or very volatile histories, such as `BTC-USD`, may give results at small drawdown levels and drops that are mostly noise.
+- With many combinations, some will look good by chance.
+- Only daily closes are used. A real limit order could fill differently.
+- Past frequencies are not forecasts.
 
 **Notes:** cash earns the yearly rate in `CASH_RATE` while waiting (currently 0%). Signals without a complete result period are left out, so recent episodes may be missing from longer horizons. Cases at different drawdown levels come from the same episodes, and their result periods can overlap. The MA filter is not applied. Daily closes only; no costs or taxes. Settings are at the top of `after_drawdown.py`; after changing them or the prices, re-run the script. Sections 3 to 5 are live formulas on After Drawdown Data; sections 1 and 6 to 8 are stored values.
 
