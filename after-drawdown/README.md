@@ -57,6 +57,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Tab | Question | Content | Selections used |
 |---|---|---|---|
 | Summary | Where are we, and how do the choices compare? | Today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
+| Drawdowns | How far did the market fall, and how long did it take? | The current drawdown compared with past falls; for each level: frequency, final depth, further fall after the signal, days to bottom and recovery; and how often a fall went on to deeper levels. Outcomes use recovered episodes only; open ones are counted separately | None |
 | Map | Which drawdown levels and further drops favored waiting? | Drawdown levels by further drops, with a **Show** drop-down: average value, median value, share waiting won, share drop arrived | Wait, result period |
 | Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting, share won, drop arrived, fall or rise first, neither, cost of missing, old high regained); days until the drop arrived below | Drawdown level, result period |
 | Levels | What happened at each drawdown level? | Buy-now returns, MAE, MFE, value of waiting, and an any-day baseline | Further drop, wait, result period |

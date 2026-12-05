@@ -164,6 +164,29 @@ def key_of(level, horizon, wait, drop):
     return f"{round(level * 10000)}|{int(horizon)}|{int(wait)}|{round(drop * 10000)}"
 
 
+def drawdown_metrics(dates, p, eps, level):
+    """Facts about the falls that reached one level. Outcomes use recovered episodes only."""
+    hits = signals(p, eps, level)
+    done = []
+    for k, s in hits:
+        a, b, rec = eps[k]
+        if rec is None:
+            continue
+        low = a + int(np.argmin(p[a:b]))
+        done.append(((p[low] / p[a] - 1), (p[low] / p[s] - 1), (dates[low] - dates[s]).days,
+                     (dates[rec] - dates[s]).days))
+    years = (dates[-1] - dates[0]).days / 365.25
+    out = {"episodes": len(hits), "recovered": len(done), "open": len(hits) - len(done),
+           "every_years": years / len(hits) if hits else None}
+    if done:
+        depth, further, to_low, to_rec = (np.array(v, float) for v in zip(*done))
+        out.update(depth_median=np.median(depth), depth_worst=depth.min(),
+                   further_median=np.median(further), further_worst=further.min(),
+                   low_median=np.median(to_low), low_longest=to_low.max(),
+                   rec_median=np.median(to_rec), rec_longest=to_rec.max())
+    return out
+
+
 def add_after_drawdown(wb, dates, p, levels, info=()):
     for v, allowed in ((HEADLINE_WAIT_MONTHS, WAIT_MONTHS), (HEADLINE_RESULT_MONTHS, RESULT_MONTHS)):
         if v not in allowed:
@@ -296,6 +319,91 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         put(summary, r, 1, label)
         put(summary, r, 2, "=" + look(field), fmt)
     widths(summary, 40, 18, 7)
+
+    # ---- Drawdowns (history of the falls themselves; does not follow the selectors) ----
+    dd = wb.create_sheet("Drawdowns", wb.sheetnames.index("Summary") + 1)
+    put(dd, 1, 1, "Drawdowns: how far the market fell, and how long it took", bold=True, size=14)
+    put(dd, 2, 1, f"All levels, {dates[0]:%Y-%m-%d} to {dates[-1]:%Y-%m-%d}. The Summary selections do not "
+        "change this tab.", italic=True)
+    band(dd, 4, "CURRENT DRAWDOWN compared with past, recovered falls", 14)
+    items = [("Drawdown now", float(now_dd), PCT), ("Deepest so far", float(deepest), PCT),
+             ("Days since the all-time high", (dates[-1] - dates[peak]).days if now_dd < 0 else 0, "#,##0")]
+    if deepest < 0:
+        similar = [(depth[k], (dates[rec] - dates[a]).days) for k, (a, b, rec) in enumerate(eps)
+                   if rec is not None and depth[k] <= deepest + 1e-12]
+        items.append(("Past falls at least this deep", len(similar), "0"))
+        if similar:
+            d, days = (np.array(v, float) for v in zip(*similar))
+            items += [("Their median final depth", float(np.median(d)), PCT),
+                      ("Their worst final depth", float(d.min()), PCT),
+                      ("Their median days, high to recovery", float(np.median(days)), "#,##0"),
+                      ("Their longest, high to recovery (days)", float(days.max()), "#,##0")]
+    else:
+        items.append(("Status", "at the all-time high", None))
+    for r, (label, v, fmt) in enumerate(items, 5):
+        put(dd, r, 1, label)
+        put(dd, r, 2, v, fmt, color="0000FF").alignment = Alignment(horizontal="right")
+
+    top = 15
+    metrics = [("Episodes", "episodes", "0"), ("Recovered", "recovered", "0"), ("Still open", "open", "0"),
+               ("About once every (years)", "every_years", "0.0"),
+               ("Final depth: median", "depth_median", PCT), ("Final depth: worst", "depth_worst", PCT),
+               ("Further fall after signal: median", "further_median", PCT),
+               ("Further fall after signal: worst", "further_worst", PCT),
+               ("Days signal to bottom: median", "low_median", "#,##0"),
+               ("Days signal to bottom: longest", "low_longest", "#,##0"),
+               ("Days signal to recovery: median", "rec_median", "#,##0"),
+               ("Days signal to recovery: longest", "rec_longest", "#,##0")]
+    band(dd, top, "BY DRAWDOWN LEVEL (depth, further fall and days use recovered episodes only)", 14)
+    head(dd, top + 1, ["Drawdown level", "Evidence"] + [m[0] for m in metrics])
+    dd.row_dimensions[top + 1].height = 42
+    found = {level: drawdown_metrics(dates, p, eps, level) for level in levels}
+    for r, level in enumerate(levels, top + 2):
+        m = found[level]
+        put(dd, r, 1, level, PCT, bold=True)
+        weak = m["recovered"] < MIN_CASES
+        put(dd, r, 2, "none" if not m["recovered"] else "FEW CASES" if weak else "ok",
+            color="C00000" if weak else "000000")
+        for c, (_, key, fmt) in enumerate(metrics, 3):
+            v = m.get(key)
+            put(dd, r, c, "n/a" if v is None else float(v), fmt,
+                color="808080" if weak and c > 6 else "000000", italic=weak and c > 6
+                ).alignment = Alignment(horizontal="right")
+
+    grid_top = top + len(levels) + 4
+    width = max(len(levels) + 2, 14)
+    band(dd, grid_top, "HAVING REACHED A LEVEL, HOW OFTEN DID THE FALL REACH A DEEPER ONE? (recovered episodes)",
+         width)
+    head(dd, grid_top + 1, ["Reached \\ went on to", "Cases"] + list(levels), PCT)
+    for r, level in enumerate(levels, grid_top + 2):
+        base = [depth[k] for k, _ in signals(p, eps, level) if eps[k][2] is not None]
+        put(dd, r, 1, level, PCT, bold=True)
+        put(dd, r, 2, len(base), "0")
+        for c, deeper in enumerate(levels, 3):
+            if deeper <= level:
+                continue
+            v = float(np.mean([x <= -deeper + 1e-12 for x in base])) if base else "n/a"
+            weak = len(base) < MIN_COLOR_CASES
+            cell = put(dd, r, c, v, PCT, color="808080" if weak else "000000", italic=weak)
+            cell.alignment = Alignment(horizontal="right")
+            if base and not weak and v >= 0.33:
+                shade = "5B9BD5" if v >= 0.66 else "BDD7EE"
+                cell.fill = PatternFill("solid", fgColor=shade)
+    reached_now = [x for x in levels if deepest <= -x + 1e-12]
+    if reached_now:
+        i = levels.index(max(reached_now))
+        for r in (top + 2 + i, grid_top + 2 + i):
+            dd.cell(r, 1).fill = PatternFill("solid", fgColor="FFD966")
+    end = grid_top + len(levels) + 3
+    for r, text in enumerate([
+            "Signal = first close at the level, once per episode. An episode still open is counted in Episodes "
+            "and frequency, but left out of outcomes.",
+            f"Further fall = lowest close in the episode compared with the signal close. Fewer than {MIN_CASES} "
+            "recovered episodes is flagged.",
+            "Gold label = deepest level already reached in the current drawdown. Past results are not forecasts."], end):
+        put(dd, r, 1, text, italic=True)
+    dd.freeze_panes = "B4"
+    widths(dd, 40, 14, width)
 
     # ---- Map ----
     views = ["Average value", "Median value", "Share waiting won", "Share drop arrived"]
@@ -521,7 +629,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         ("Cash", f"Earns {CASH_RATE:.0%} a year while waiting (assumed)."),
         ("Evidence", f"Fewer than {MIN_CASES} cases is flagged. Many combinations are tested, so some look good by chance."),
         ("Limits", "Full price history, daily closes only, no costs or taxes. Past results are not forecasts."),
-        ("Suggested order", "Summary, then Map, Path, Levels, Robustness and Episodes."),
+        ("Suggested order", "Summary, then Drawdowns, Map, Path, Levels, Robustness and Episodes."),
         ("Data and Stats tabs", "Data: one row per case. Stats: summary numbers the result tabs look up. Re-run the script to update them.")]
     for r, (a, b) in enumerate(items + list(info), 3):
         put(guide, r, 1, a, bold=True)
