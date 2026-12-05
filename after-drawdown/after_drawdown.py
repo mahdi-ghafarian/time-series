@@ -33,18 +33,19 @@ FURTHER_DROPS = (np.arange(5, 80, 5) / 100).tolist()
 WAIT_MONTHS = [1, 3, 6, 12, 18, 24] 
 # results measured this many months after the signal              
 RESULT_MONTHS = [12, 24, 36, 60]
-# headline wait and result period (must be in the lists above)            
+# wait and result period selected when the workbook opens (must be in the lists above)
 HEADLINE_WAIT_MONTHS, HEADLINE_RESULT_MONTHS = 3, 12
 # ASSUMED yearly cash yield while waiting (e.g. 3% = 0.03)            
 CASH_RATE = 0.0
 # fewer cases than this is flagged                             
 MIN_CASES = 10
+# Map tab: rows with fewer cases than this get no colour
+MIN_COLOR_CASES = 5
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
 # -------------------------------------------------------
 
 PCT = '0.0%;-0.0%;0.0%'
-SHEET, DATA = "After Drawdown", "After Drawdown Data"
 
 
 def episodes(p):
@@ -130,40 +131,332 @@ def all_cases(dates, p, levels):
     return eps, pd.DataFrame(rows, columns=cols)
 
 
-def add_after_drawdown(wb, dates, p, levels):
+def stats_table(eps, df):
+    """One row of summary numbers for every drawdown level, result period, wait and further drop."""
+    depth = {k: v for k, v in eps}
+    big = sorted(depth, key=depth.get)[:CRASHES_EXCLUDED]
+    rows = []
+    for (level, horizon, wait, drop), g in df.groupby(
+            ["drawdown_level", "result_months", "wait_months", "further_drop"]):
+        g = g.sort_values("date")
+        half, rest = len(g) // 2, g[~g["episode"].isin(big)]
+        rec = {"key": key_of(level, horizon, wait, drop), "level": level, "result": horizon,
+               "wait": wait, "drop": drop, "cases": len(g),
+               "diff_mean": g["diff"].mean(), "diff_median": g["diff"].median(),
+               "win": (g["diff"] > 0).mean(), "arrived_n": int(g["filled"].sum()),
+               "arrived": g["filled"].mean(), "fall_first": (g["first"] == "Fall").mean(),
+               "rise_first": (g["first"] == "Rise").mean(), "neither": (g["first"] == "Neither").mean(),
+               "days": pd.to_numeric(g.loc[g["filled"] == 1, "days"]).mean(),
+               "missed": g.loc[g["filled"] == 0, "diff"].mean(), "regained": g["regained"].mean(),
+               "mae": g["mae"].median(), "mfe": g["mfe"].median(),
+               "earlier": g["diff"].iloc[:half].mean(), "later": g["diff"].iloc[half:].mean(),
+               "no_crash": rest["diff"].mean(), "no_crash_cases": len(rest)}
+        for rule in ("now", "wait", "split", "rebound"):
+            v = g[rule if rule != "wait" else "wait"].to_numpy(float)
+            rec.update({f"{rule}_mean": v.mean(), f"{rule}_median": np.median(v),
+                        f"{rule}_positive": (v > 0).mean(), f"{rule}_p5": np.percentile(v, 5),
+                        f"{rule}_worst": v.min()})
+        rows.append(rec)
+    return pd.DataFrame(rows)
+
+
+def key_of(level, horizon, wait, drop):
+    return f"{round(level * 10000)}|{int(horizon)}|{int(wait)}|{round(drop * 10000)}"
+
+
+def add_after_drawdown(wb, dates, p, levels, info=()):
     for v, allowed in ((HEADLINE_WAIT_MONTHS, WAIT_MONTHS), (HEADLINE_RESULT_MONTHS, RESULT_MONTHS)):
         if v not in allowed:
-            raise SystemExit("After Drawdown: headline settings must be in WAIT_MONTHS and RESULT_MONTHS.")
+            raise SystemExit("After Drawdown: default wait and result period must be in WAIT_MONTHS and RESULT_MONTHS.")
     eps, df = all_cases(dates, p, levels)
     if df.empty:
         print("After Drawdown: skipped, no completed cases.")
         return False
-    ws = wb.create_sheet(SHEET)
-    data = wb.create_sheet(DATA)
+    depth = {k: p[a:b].min() / p[a] - 1 for k, (a, b, _) in enumerate(eps)}
+    stats = stats_table(list(depth.items()), df)
 
-    def put(sh, r, c, v, fmt=None, bold=False, color="000000"):
+    summary, map_ws, path, lev, robust, epi, guide, data, st = [
+        wb.create_sheet(n) for n in ("Summary", "Map", "Path", "Levels", "Robustness",
+                                     "Episodes", "Guide", "Data", "Stats")]
+
+    def put(sh, r, c, v, fmt=None, bold=False, color="000000", italic=False, size=10):
         cell = sh.cell(r, c, v)
-        cell.font = Font(name="Arial", bold=bold, color=color)
+        cell.font = Font(name="Arial", bold=bold, color=color, italic=italic, size=size)
         if fmt:
             cell.number_format = fmt
+            if isinstance(v, str) and v.startswith("="):
+                cell.alignment = Alignment(horizontal="right")   # keeps "n/a" in line with numbers
         return cell
 
-    def head(sh, r, values):
+    def head(sh, r, values, fmt=None):
         for c, v in enumerate(values, 1):
-            cell = put(sh, r, c, v, bold=True, color="FFFFFF")
+            cell = put(sh, r, c, v, fmt if not isinstance(v, str) else None, bold=True, color="FFFFFF")
             cell.fill = PatternFill("solid", fgColor="1F3864")
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    def title(r, text, n=10):
-        put(ws, r, 1, text, bold=True)
+    def band(sh, r, text, n):
+        put(sh, r, 1, text, bold=True)
         for c in range(1, n + 1):
-            ws.cell(r, c).fill = PatternFill("solid", fgColor="D9E1F2")
+            sh.cell(r, c).fill = PatternFill("solid", fgColor="D9E1F2")
 
-    # ---- data sheet ----
-    names = ["Drawdown level", "Result months", "Wait months", "Further drop", "Episode", "Signal date", "Fell further in time",
-             "Days to fall", "First: further fall / equal rise", "Regained peak within wait", "Buy now",
-             "Wait for lower", "Half and half", "Wait for rebound", "Wait - now", "Split - now",
-             "Rebound - now", "MAE (buy now)", "MFE (buy now)"]
+    def widths(sh, first, rest, n):
+        sh.column_dimensions["A"].width = first
+        for c in range(2, n + 1):
+            sh.column_dimensions[get_column_letter(c)].width = rest
+
+    def selector(sh, ref, value, options, fmt):
+        cell = put(sh, int(ref[1:]), ord(ref[0]) - 64, value, fmt, bold=True)
+        cell.fill = PatternFill("solid", fgColor="FFF2CC")
+        text = ",".join(o if isinstance(o, str) else f"{o:g}" for o in options)
+        dv = DataValidation(type="list", formula1=f'"{text}"')
+        sh.add_data_validation(dv)
+        dv.add(cell)
+
+    # ---- Stats (lookup source for the result tabs) ----
+    cols = list(stats.columns)
+    head(st, 1, cols)
+    for r, row in enumerate(stats.itertuples(index=False), 2):
+        for c, v in enumerate(row, 1):
+            if isinstance(v, str):
+                put(st, r, c, v)
+            elif not pd.isna(v):
+                put(st, r, c, float(v), color="0000FF")
+    n_stats = len(stats) + 1
+    st.freeze_panes = "B2"
+    widths(st, 22, 14, len(cols))
+
+    LEVEL, DROP, WAIT, RESULT = (f"Summary!$B${r}" for r in (12, 13, 14, 15))
+
+    def look(field, level=LEVEL, result=RESULT, wait=WAIT, drop=DROP):
+        """Formula text (no '=') returning a Stats value, or "n/a"."""
+        letter = get_column_letter(cols.index(field) + 1)
+        key = f'ROUND({level}*10000,0)&"|"&{result}&"|"&{wait}&"|"&ROUND({drop}*10000,0)'
+        found = f"INDEX(Stats!${letter}$2:${letter}${n_stats},MATCH({key},Stats!$A$2:$A${n_stats},0))"
+        return f'IFERROR(IF(ISBLANK({found}),"n/a",{found}),"n/a")'
+
+    def cases(**kw):
+        return f'IFERROR(N({look("cases", **kw)}),0)'
+
+    banner = {
+        "level": f'"Drawdown level "&TEXT({LEVEL},"0%")',
+        "drop": f'"Further drop "&TEXT({DROP},"0%")',
+        "wait": f'"Wait "&{WAIT}&"M"',
+        "result": f'"Result after "&{RESULT}&"M"'}
+
+    def selection(sh, *parts):
+        put(sh, 2, 1, "=" + '&"   |   "&'.join(banner[k] for k in parts), bold=True, color="1F3864")
+        put(sh, 3, 1, "Change these on the Summary tab.", italic=True, color="808080")
+
+    # ---- Summary ----
+    peak = int(np.flatnonzero(p == np.maximum.accumulate(p))[-1])
+    now_dd = p[-1] / p[peak] - 1
+    deepest = p[peak:].min() / p[peak] - 1
+    reached = [x for x in levels if deepest <= -x + 1e-12]
+    default_level = max(reached) if reached else (0.20 if 0.20 in levels else levels[0])
+    put(summary, 1, 1, "After Drawdown: buy now, or wait?", bold=True, size=14)
+    put(summary, 2, 1, "Historical results, not forecasts. Definitions are on the Guide tab.", italic=True)
+    band(summary, 4, "TODAY (as of the last price date)", 7)
+    for r, (a, v, fmt) in enumerate([
+            ("Last price date", dates[-1].to_pydatetime(), "yyyy-mm-dd"),
+            ("All-time high date", dates[peak].to_pydatetime(), "yyyy-mm-dd"),
+            ("Drawdown now", float(now_dd), PCT),
+            ("Deepest in this episode", float(deepest), PCT),
+            ("Deepest level already signalled", max(reached) if reached else "none", PCT)], 5):
+        put(summary, r, 1, a)
+        put(summary, r, 2, v, fmt, color="0000FF")
+    band(summary, 11, "SELECT (yellow cells; every tab follows these)", 7)
+    for r, (label, value, options, fmt) in enumerate([
+            ("Drawdown level", default_level, levels, PCT),
+            ("Further drop", 0.10 if 0.10 in FURTHER_DROPS else FURTHER_DROPS[0], FURTHER_DROPS, PCT),
+            ("Longest wait (months)", HEADLINE_WAIT_MONTHS, WAIT_MONTHS, "0"),
+            ("Result after (months)", HEADLINE_RESULT_MONTHS, RESULT_MONTHS, "0")], 12):
+        put(summary, r, 1, label)
+        selector(summary, f"B{r}", value, options, fmt)
+    band(summary, 17, "EVIDENCE", 7)
+    put(summary, 18, 1, "Past cases")
+    put(summary, 18, 2, "=" + cases(), "0", bold=True)
+    put(summary, 19, 1, f'=IF({WAIT}>{RESULT},"The wait is longer than the result period.",'
+        f'IF(B18=0,"No completed cases for this selection.",IF(B18<{MIN_CASES},"FEW CASES: weak evidence.",'
+        f'"At least {MIN_CASES} cases.")))', bold=True, color="C00000")
+    band(summary, 21, "COMPARE: return on the money after the result period", 7)
+    head(summary, 22, ["Rule", "Mean", "Median", "% positive", "5th percentile", "Worst", "Mean minus buy now"])
+    for r, (label, rule) in enumerate([("Buy now", "now"), ("Wait for lower", "wait"),
+                                       ("Half and half", "split"), ("Wait for rebound", "rebound")], 23):
+        put(summary, r, 1, label)
+        for c, stat in enumerate(("mean", "median", "positive", "p5", "worst"), 2):
+            put(summary, r, c, "=" + look(f"{rule}_{stat}"), PCT)
+        put(summary, r, 7, f'=IFERROR(B{r}-B$23,"n/a")', PCT)
+    band(summary, 28, "WHILE WAITING FOR THE LOWER PRICE", 7)
+    for r, (label, field, fmt) in enumerate([
+            ("Share of cases where the drop arrived", "arrived", PCT),
+            ("Average days until it arrived", "days", "0"),
+            ("Value of waiting when it did not arrive", "missed", PCT),
+            ("Value of waiting, all cases (average)", "diff_mean", PCT),
+            ("Share of cases where waiting won", "win", PCT)], 29):
+        put(summary, r, 1, label)
+        put(summary, r, 2, "=" + look(field), fmt)
+    widths(summary, 40, 18, 7)
+
+    # ---- Map ----
+    views = ["Average value", "Median value", "Share waiting won", "Share drop arrived"]
+    n = len(FURTHER_DROPS) + 2
+    last = get_column_letter(n)
+    put(map_ws, 1, 1, "Map: drawdown level by further drop", bold=True, size=14)
+    selection(map_ws, "wait", "result")
+    put(map_ws, 4, 1, "Show", bold=True)
+    selector(map_ws, "B4", views[0], views, None)
+    map_ws.merge_cells("B4:C4")
+    head(map_ws, 6, ["Drawdown level \\ further drop", "Cases"] + list(FURTHER_DROPS), PCT)
+    first, end = 7, 6 + len(levels)
+    helper = end + 12          # hidden block: how many cases saw the drop arrive
+    fields = ("diff_mean", "diff_median", "win", "arrived")
+    for i, level in enumerate(levels):
+        r = first + i
+        put(map_ws, r, 1, level, PCT, bold=True)
+        put(map_ws, r, 2, "=" + cases(level=f"$A{r}", drop=repr(float(FURTHER_DROPS[0]))), "0")
+        for j, drop in enumerate(FURTHER_DROPS):
+            c = 3 + j
+            kw = dict(level=f"$A{r}", drop=f"{get_column_letter(c)}$6")
+            f = look(fields[3], **kw)
+            for view, field in reversed(list(zip(views[:3], fields[:3]))):
+                f = f'IF($B$4="{view}",{look(field, **kw)},{f})'
+            put(map_ws, r, c, "=" + f, PCT)
+            put(map_ws, helper + i, c, "=" + look("arrived_n", **kw), "0")
+        map_ws.row_dimensions[helper + i].hidden = True
+    area = f"C{first}:{last}{end}"
+    c0 = f"C{first}"
+
+    def rule(ref, formula, fill=None, **font):
+        kw = dict(formula=[formula], stopIfTrue=True)
+        if fill:
+            kw["fill"] = PatternFill("solid", start_color=fill, end_color=fill)
+        if font:
+            kw["font"] = Font(**font)
+        map_ws.conditional_formatting.add(ref, FormulaRule(**kw))
+
+    rule(area, f'AND($B{first}>0,N(C{helper})=0)', "D9D9D9", color="7F7F7F")
+    rule(area, f"$B{first}<{MIN_COLOR_CASES}", color="808080", italic=True)
+    value = f'ISNUMBER({c0}),LEFT($B$4,5)<>"Share"'
+    won = f'ISNUMBER({c0}),$B$4="Share waiting won"'
+    came = f'ISNUMBER({c0}),$B$4="Share drop arrived"'
+    for cond, fill in ((f"{value},{c0}>=0.15", "63BE7B"), (f"{value},{c0}>0", "C6EFCE"),
+                       (f"{value},{c0}<=-0.15", "F8696B"), (f"{value},{c0}<0", "FFC7CE"),
+                       (f"{won},{c0}>=0.65", "63BE7B"), (f"{won},{c0}>0.5", "C6EFCE"),
+                       (f"{won},{c0}<=0.35", "F8696B"), (f"{won},{c0}<0.5", "FFC7CE"),
+                       (f"{came},{c0}>=0.66", "5B9BD5"), (f"{came},{c0}>=0.33", "BDD7EE")):
+        rule(area, f"AND({cond})", fill)
+    # mark the deepest level already signalled in the current drawdown
+    if reached:
+        r = first + levels.index(max(reached))
+        for c in (1, 2):
+            map_ws.cell(r, c).fill = PatternFill("solid", fgColor="FFD966")
+    for k, text in enumerate([
+            "Value views: green = waiting did better, red = buying now did better (darker beyond 15%).",
+            "Share waiting won: green above 50%, red below. Share drop arrived: darker blue = more often.",
+            f"Grey cell = the drop never arrived within the wait. Plain grey italic = fewer than {MIN_COLOR_CASES} cases.",
+            "Gold row label = deepest level already signalled in the current drawdown."], end + 2):
+        put(map_ws, k, 1, text, italic=True)
+    map_ws.freeze_panes = "C7"
+    widths(map_ws, 30, 10, n)
+
+    # ---- Path ----
+    measures = [("Value of waiting (average)", "diff_mean", PCT), ("Share waiting won", "win", PCT),
+                ("Drop arrived", "arrived", PCT), ("Fell by that much before rising", "fall_first", PCT),
+                ("Rose by that much before falling", "rise_first", PCT), ("Neither", "neither", PCT),
+                ("Value of waiting when drop missed", "missed", PCT),
+                ("Old high regained within wait", "regained", PCT)]
+    put(path, 1, 1, "Path: what happened while waiting", bold=True, size=14)
+    selection(path, "level", "result")
+    put(path, 4, 1, "Show", bold=True)
+    selector(path, "B4", "Drop arrived", [m[0] for m in measures], None)
+    path.merge_cells("B4:D4")
+    head(path, 6, ["Further drop \\ longest wait"] + [f"{w}M" for w in WAIT_MONTHS])
+    put(path, 7, 1, "Cases", bold=True)
+    for j, w in enumerate(WAIT_MONTHS):
+        put(path, 7, 2 + j, "=" + cases(wait=str(w), drop=repr(float(FURTHER_DROPS[0]))), "0", bold=True)
+    for i, drop in enumerate(FURTHER_DROPS):
+        r = 8 + i
+        put(path, r, 1, drop, PCT, bold=True)
+        for j, w in enumerate(WAIT_MONTHS):
+            kw = dict(wait=str(w), drop=f"$A{r}")
+            f = look(measures[-1][1], **kw)
+            for label, field, _ in reversed(measures[:-1]):
+                f = f'IF($B$4="{label}",{look(field, **kw)},{f})'
+            put(path, r, 2 + j, "=" + f, PCT)
+    for row in path[f"B8:{get_column_letter(len(WAIT_MONTHS) + 1)}{7 + len(FURTHER_DROPS)}"]:
+        for cell in row:
+            cell.number_format = PCT
+    put(path, 9 + len(FURTHER_DROPS), 1, f"Fewer than {MIN_CASES} cases (see the Cases row) is weak evidence.",
+        italic=True)
+    days_top = 11 + len(FURTHER_DROPS)
+    band(path, days_top, "Average days until the drop arrived (cases where it did)", len(WAIT_MONTHS) + 1)
+    head(path, days_top + 1, ["Further drop \\ longest wait"] + [f"{w}M" for w in WAIT_MONTHS])
+    for i, drop in enumerate(FURTHER_DROPS):
+        r = days_top + 2 + i
+        put(path, r, 1, drop, PCT, bold=True)
+        for j, w in enumerate(WAIT_MONTHS):
+            put(path, r, 2 + j, "=" + look("days", wait=str(w), drop=f"$A{r}"), "0")
+    path.freeze_panes = "B8"
+    widths(path, 34, 14, len(WAIT_MONTHS) + 1)
+
+    # ---- Levels ----
+    put(lev, 1, 1, "Levels: results for every drawdown level", bold=True, size=14)
+    selection(lev, "drop", "wait", "result")
+    head(lev, 5, ["Drawdown level", "Cases", "Evidence", "Buy now: mean", "Buy now: median",
+                  "Buy now: % positive", "Buy now: median MAE", "Buy now: median MFE",
+                  "Value of waiting (average)", "Share waiting won"])
+    for i, level in enumerate(levels):
+        r = 6 + i
+        kw = dict(level=f"$A{r}")
+        put(lev, r, 1, level, PCT, bold=True)
+        put(lev, r, 2, "=" + cases(**kw), "0")
+        put(lev, r, 3, f'=IF(B{r}=0,"none",IF(B{r}<{MIN_CASES},"FEW CASES","ok"))')
+        for c, field in enumerate(("now_mean", "now_median", "now_positive", "mae", "mfe",
+                                   "diff_mean", "win"), 4):
+            put(lev, r, c, "=" + look(field, **kw), PCT)
+    base = 6 + len(levels)
+    table = base + 6
+    put(lev, base, 1, "Any day (baseline)", bold=True)
+    put(lev, table - 1, 1, "Baseline: return from any day, by result period", italic=True)
+    for i, horizon in enumerate(RESULT_MONTHS):
+        ends = [row_on(dates, s, horizon) for s in range(len(p))]
+        v = np.array([p[e] / p[s] - 1 for s, e in enumerate(ends) if e is not None])
+        put(lev, table + i, 1, horizon, '0"M"')
+        if len(v):
+            for c, x in ((4, v.mean()), (5, np.median(v)), (6, (v > 0).mean())):
+                put(lev, table + i, c, float(x), PCT, color="0000FF")
+    for c in (4, 5, 6):
+        col = get_column_letter(c)
+        put(lev, base, c, f'=IFERROR(INDEX({col}${table}:{col}${table + len(RESULT_MONTHS) - 1},'
+            f'MATCH({RESULT},$A${table}:$A${table + len(RESULT_MONTHS) - 1},0)),"n/a")', PCT)
+    lev.freeze_panes = "B6"
+    widths(lev, 22, 17, 10)
+
+    # ---- Robustness ----
+    put(robust, 1, 1, "Robustness: does the value of waiting hold up?", bold=True, size=14)
+    selection(robust, "drop", "wait", "result")
+    head(robust, 5, ["Drawdown level", "Cases", "All cases", "Earlier half", "Later half",
+                     f"Without {CRASHES_EXCLUDED} deepest crashes", "Cases without crashes", "Same sign in all?"])
+    for i, level in enumerate(levels):
+        r = 6 + i
+        kw = dict(level=f"$A{r}")
+        put(robust, r, 1, level, PCT, bold=True)
+        put(robust, r, 2, "=" + cases(**kw), "0")
+        for c, field in enumerate(("diff_mean", "earlier", "later", "no_crash"), 3):
+            put(robust, r, c, "=" + look(field, **kw), PCT)
+        put(robust, r, 7, "=" + look("no_crash_cases", **kw), "0")
+        put(robust, r, 8, f'=IF(COUNT(C{r}:F{r})<4,"n/a",IF(OR(COUNTIF(C{r}:F{r},">0")=4,'
+            f'COUNTIF(C{r}:F{r},"<0")=4),"yes","NO"))')
+    put(robust, 7 + len(levels), 1, f"Check the case counts too: a matching sign with fewer than {MIN_CASES} "
+        "cases is still weak.", italic=True)
+    robust.freeze_panes = "B6"
+    widths(robust, 22, 18, 8)
+
+    # ---- Data (one row per case) ----
+    names = ["Drawdown level", "Result months", "Wait months", "Further drop", "Episode", "Signal date",
+             "Fell further in time", "Days to fall", "First: further fall / equal rise",
+             "Regained peak within wait", "Buy now", "Wait for lower", "Half and half", "Wait for rebound",
+             "Wait - now", "Split - now", "Rebound - now", "MAE (buy now)", "MFE (buy now)"]
     head(data, 1, names)
     for r, rec in enumerate(df.itertuples(index=False), 2):
         for c, v in enumerate(rec, 1):
@@ -172,233 +465,70 @@ def add_after_drawdown(wb, dates, p, levels):
             elif c == 5:
                 put(data, r, c, int(v) + 1)
             elif v is not None and not (isinstance(v, float) and np.isnan(v)):
-                fmt = PCT if c in (1, 4) or c >= 11 else None
-                put(data, r, c, v, fmt, color="0000FF")
-    last = len(df) + 1
+                put(data, r, c, v, PCT if c in (1, 4) or c >= 11 else None, color="0000FF")
+    end_data = len(df) + 1
     data.freeze_panes = "A2"
-    data.auto_filter.ref = f"A1:S{last}"
-    for c in range(1, 20):
-        data.column_dimensions[get_column_letter(c)].width = 15
+    data.auto_filter.ref = f"A1:S{end_data}"
+    widths(data, 15, 15, 19)
 
     def col(name):
         letter = get_column_letter(names.index(name) + 1)
-        return f"'{DATA}'!${letter}$2:${letter}${last}"
+        return f"Data!${letter}$2:${letter}${end_data}"
 
-    put(ws, 1, 1, "After Drawdown: buy now, or wait?").font = Font(name="Arial", bold=True, size=14)
-    for r, text in enumerate([
-            "Signal = first daily close at the chosen drawdown or more below the all-time high, once per episode. "
-            "Uses the full price history.",
-            f"Wait for lower: buy at the first close lower than the SIGNAL close by the further drop or more; "
-            f"if none within the longest wait, buy when it ends. Cash earns {CASH_RATE:.0%} a year (assumed).",
-            "Value of waiting = ending wealth if waiting minus if buying now, same end date "
-            "(% of the money invested). Above 0 = waiting did better.",
-            f"Few cases = weak evidence (flagged below {MIN_CASES}). Historical results, not forecasts. "
-            "No costs or taxes."], 2):
-        put(ws, r, 1, text)
-
-    # ---- 1. today ----
-    peak = int(np.flatnonzero(p == np.maximum.accumulate(p))[-1])
-    now_dd = p[-1] / p[peak] - 1
-    deepest = p[peak:].min() / p[peak] - 1
-    reached = [level for level in levels if deepest <= -level + 1e-12]
-    title(7, "1. Today")
-    for r, (a, v, fmt) in enumerate([
-            ("Last price date", dates[-1].to_pydatetime(), "yyyy-mm-dd"),
-            ("All-time high date", dates[peak].to_pydatetime(), "yyyy-mm-dd"),
-            ("Drawdown now", float(now_dd), PCT),
-            ("Deepest in this episode", float(deepest), PCT),
-            ("Deepest level already signalled", max(reached) if reached else "none", PCT)], 8):
-        put(ws, r, 1, a)
-        put(ws, r, 2, v, fmt, color="0000FF")
-
-    # ---- 2. chosen case (live formulas) ----
-    title(14, "2. Choose a case (yellow cells)")
-    default_level = max(reached) if reached else (0.20 if 0.20 in levels else levels[0])
-    choices = [("Drawdown level", default_level, levels, PCT), ("Result after (months)", HEADLINE_RESULT_MONTHS, RESULT_MONTHS, "0"),
-               ("Further drop (section 5)", 0.10 if 0.10 in FURTHER_DROPS else FURTHER_DROPS[0], FURTHER_DROPS, PCT),
-               ("Longest wait in months (section 5)", HEADLINE_WAIT_MONTHS, WAIT_MONTHS, "0")]
-    for r, (a, v, options, fmt) in enumerate(choices, 15):
-        put(ws, r, 1, a)
-        cell = put(ws, r, 2, v, fmt, bold=True)
-        cell.fill = PatternFill("solid", fgColor="FFF2CC")
-        dv = DataValidation(type="list", formula1='"' + ",".join(f"{o:g}" for o in options) + '"')
-        ws.add_data_validation(dv)
-        dv.add(cell)
-
-    def crit(wait, drop):
-        return f'{col("Drawdown level")},$B$15,{col("Result months")},$B$16,{col("Wait months")},{wait},{col("Further drop")},{drop}'
-
-    def count(wait, drop, extra=""):
-        return f"COUNTIFS({crit(wait, drop)}{extra})"
-
-    def grid(r, text, formula, fmt):
-        title(r, text)
-        head(ws, r + 1, ["Further drop \\ longest wait"] + [f"{wait}M" for wait in WAIT_MONTHS])
-        for i, drop in enumerate(FURTHER_DROPS):
-            rr = r + 2 + i
-            put(ws, rr, 1, drop, PCT, bold=True)
-            for j, wait in enumerate(WAIT_MONTHS):
-                put(ws, rr, 2 + j, f'=IFERROR({formula(wait, f"$A{rr}")},"n/a")', fmt)
-        return r + len(FURTHER_DROPS) + 3
-
-    r = grid(20, "3a. Value of waiting for a lower price (average)",
-             lambda wait, drop: f'AVERAGEIFS({col("Wait - now")},{crit(wait, drop)})', PCT)
-    r = grid(r, "3b. Cases behind each cell", lambda wait, drop: count(wait, drop), "0")
-    r = grid(r, "3c. Share of cases where waiting beat buying now",
-             lambda wait, drop: f'{count(wait, drop, "," + col("Wait - now") + chr(44) + chr(34) + ">0" + chr(34))}/{count(wait, drop)}', PCT)
-    r = grid(r, "4a. Chance of the further drop within the wait",
-             lambda wait, drop: f'AVERAGEIFS({col("Fell further in time")},{crit(wait, drop)})', PCT)
-    for label, key in (("4b. Chance of falling by that amount BEFORE rising by it", "Fall"),
-                       ("4c. Chance of rising by that amount BEFORE falling by it", "Rise"),
-                       ("4d. Chance of neither within the wait", "Neither")):
-        r = grid(r, label, lambda wait, drop, k=key:
-                 f'{count(wait, drop, "," + col("First: further fall / equal rise") + ",\"" + k + "\"")}/{count(wait, drop)}', PCT)
-    r = grid(r, "4e. Average days to the lower price (cases that got there)",
-             lambda wait, drop: f'AVERAGEIFS({col("Days to fall")},{crit(wait, drop)},{col("Fell further in time")},1)', "0")
-    r = grid(r, "4f. When the lower price never came: average value of waiting (the cost of missing)",
-             lambda wait, drop: f'AVERAGEIFS({col("Wait - now")},{crit(wait, drop)},{col("Fell further in time")},0)', PCT)
-    r = grid(r, "4g. Chance of regaining the old high within the wait",
-             lambda wait, drop: f'AVERAGEIFS({col("Regained peak within wait")},{crit(wait, drop)})', PCT)
-
-    # ---- 5. rules for the chosen case ----
-    title(r, "5. Entry rules compared for the chosen case. Return on the money after the result period")
-    head(ws, r + 1, ["Rule", "Cases", "Mean", "Median", "% positive", "5th percentile", "Worst",
-                     "Mean minus buy now"])
-    mask = "*".join(f"({col(n)}={v})" for n, v in
-                    (("Drawdown level", "$B$15"), ("Result months", "$B$16"),
-                     ("Further drop", "$B$17"), ("Wait months", "$B$18")))
-    base = r + 2
-    for i, name in enumerate(["Buy now", "Wait for lower", "Half and half", "Wait for rebound"]):
-        rr = base + i
-        v = col(name)
-        put(ws, rr, 1, name)
-        put(ws, rr, 2, "=" + count("$B$18", "$B$17"), "0")
-        put(ws, rr, 3, f'=IFERROR(AVERAGEIFS({v},{crit("$B$18", "$B$17")}),"n/a")', PCT)
-        for c, f, fmt in ((4, f"MEDIAN(IF({mask},{v}))", PCT),
-                          (5, f"SUM({mask}*({v}>0))/SUM({mask})", PCT),
-                          (6, f"PERCENTILE(IF({mask},{v}),0.05)", PCT),
-                          (7, f"MIN(IF({mask},{v}))", PCT)):
-            ref = f"{get_column_letter(c)}{rr}"
-            put(ws, rr, c, ArrayFormula(ref, f'=IF($B{rr}=0,"n/a",{f})'), fmt)
-        put(ws, rr, 8, f'=IFERROR(C{rr}-C${base},"n/a")', PCT)
-    put(ws, base + 4, 1, "Rebound = buy at the first close above the lowest close since the signal by the further drop; "
-        "else buy when the wait ends.")
-    r = base + 6
-
-    # ---- 5b. value of waiting: drawdown level x further drop, wait chosen by drop-down ----
-    last_col = len(FURTHER_DROPS) + 2
-    last_letter = get_column_letter(last_col)
-    title(r, "5b. Value of waiting map (average). Pick the wait below; "
-             "result period = yellow cell B16", last_col)
-    put(ws, r + 1, 1, "Rows: drawdown level. Columns: further drop. Green = waiting did better, "
-        f"red = buying now did better. Grey italic rows have fewer than {MIN_CASES} cases. "
-        "n/a = no cases, or the wait is longer than the result period.")
-    put(ws, r + 2, 1, "Longest wait in months (this map)", bold=True)
-    cell = put(ws, r + 2, 2, HEADLINE_WAIT_MONTHS, "0", bold=True)
-    cell.fill = PatternFill("solid", fgColor="FFF2CC")
-    dv = DataValidation(type="list", formula1='"' + ",".join(f"{o:g}" for o in WAIT_MONTHS) + '"')
-    ws.add_data_validation(dv)
-    dv.add(cell)
-    wait_cell = f"$B${r + 2}"
-    r += 3
-    head(ws, r, ["Drawdown level \\ further drop", "Cases"] + list(FURTHER_DROPS))
-    for c in range(3, last_col + 1):
-        ws.cell(r, c).number_format = PCT
-    first = r + 1
-    for i, level in enumerate(levels):
-        rr = first + i
-        put(ws, rr, 1, level, PCT, bold=True)
-        base_crit = (f'{col("Drawdown level")},$A{rr},{col("Result months")},$B$16,'
-                     f'{col("Wait months")},{wait_cell}')
-        put(ws, rr, 2, f'=COUNTIFS({base_crit},{col("Further drop")},{FURTHER_DROPS[0]})', "0")
-        for c in range(3, last_col + 1):
-            letter = get_column_letter(c)
-            put(ws, rr, c, f'=IFERROR(AVERAGEIFS({col("Wait - now")},{base_crit},'
-                f'{col("Further drop")},{letter}${r}),"n/a")', PCT)
-    end = first + len(levels) - 1
-    # few cases first, so the grey italic font applies to the whole row
-    ws.conditional_formatting.add(f"A{first}:{last_letter}{end}", FormulaRule(
-        formula=[f"$B{first}<{MIN_CASES}"], font=Font(italic=True, color="808080")))
-    ws.conditional_formatting.add(f"C{first}:{last_letter}{end}", ColorScaleRule(
-        start_type="num", start_value=-0.5, start_color="F8696B",
-        mid_type="num", mid_value=0, mid_color="FFFFFF",
-        end_type="num", end_value=0.5, end_color="63BE7B"))
-    r = end + 3
-
-    # ---- 6. headline for every level ----
-    hd = df[(df["wait_months"] == HEADLINE_WAIT_MONTHS) & (df["result_months"] == HEADLINE_RESULT_MONTHS)]
-    title(r, f"6. Every level: wait up to {HEADLINE_WAIT_MONTHS}M, result after {HEADLINE_RESULT_MONTHS}M", 11)
-    head(ws, r + 1, ["Drawdown level", "Cases", "Evidence", "Buy now: mean", "Buy now: median",
-                     "Buy now: % positive", "Buy now: median MAE", "Buy now: median MFE"]
-         + [f"Value of waiting for {drop:.0%} more" for drop in FURTHER_DROPS])
-    r += 2
-    for level in levels:
-        g = hd[hd["drawdown_level"] == level]
-        one = g[g["further_drop"] == FURTHER_DROPS[0]]
-        n = len(one)
-        put(ws, r, 1, level, PCT, bold=True)
-        put(ws, r, 2, n, "0", color="0000FF")
-        put(ws, r, 3, "none" if n == 0 else "FEW CASES" if n < MIN_CASES else "ok",
-            color="C00000" if n < MIN_CASES else "000000")
-        if n:
-            vals = [one["now"].mean(), one["now"].median(), (one["now"] > 0).mean(),
-                    one["mae"].median(), one["mfe"].median()]
-            vals += [g[g["further_drop"] == drop]["diff"].mean() for drop in FURTHER_DROPS]
-            for c, v in enumerate(vals, 4):
-                put(ws, r, c, float(v), PCT, color="0000FF")
-        r += 1
-    every = [row_on(dates, s, HEADLINE_RESULT_MONTHS) for s in range(len(p))]
-    allr = np.array([p[e] / p[s] - 1 for s, e in enumerate(every) if e is not None])
-    put(ws, r, 1, "Any day (baseline)")
-    for c, v in ((4, allr.mean()), (5, np.median(allr)), (6, (allr > 0).mean())):
-        put(ws, r, c, float(v), PCT, color="0000FF")
-    r += 2
-
-    # ---- 7. robustness ----
-    depth = {k: p[a:b].min() / p[a] - 1 for k, (a, b, _) in enumerate(eps)}
-    big = sorted(depth, key=depth.get)[:CRASHES_EXCLUDED]
-    title(r, f"7. Does it hold up? Average value of waiting ({HEADLINE_WAIT_MONTHS}M wait, {HEADLINE_RESULT_MONTHS}M result)")
-    head(ws, r + 1, ["Drawdown level", "Further drop", "All cases", "Earlier half", "Later half",
-                     f"Without {CRASHES_EXCLUDED} deepest crashes", "Cases", "Cases without crashes"])
-    r += 2
-    for level in levels:
-        for drop in FURTHER_DROPS:
-            g = hd[(hd["drawdown_level"] == level) & (hd["further_drop"] == drop)].sort_values("date")
-            if g.empty:
-                continue
-            half = len(g) // 2
-            rest = g[~g["episode"].isin(big)]
-            put(ws, r, 1, level, PCT)
-            put(ws, r, 2, drop, PCT)
-            for c, part in enumerate((g, g.iloc[:half], g.iloc[half:], rest), 3):
-                put(ws, r, c, float(part["diff"].mean()) if len(part) else "n/a", PCT, color="0000FF")
-            put(ws, r, 7, len(g), "0", color="0000FF")
-            put(ws, r, 8, len(rest), "0", color="0000FF")
-            r += 1
-    r += 1
-
-    # ---- 8. episodes ----
-    title(r, f"8. Episodes that fell {min(levels):.0%} or more")
-    head(ws, r + 1, ["Episode", "Peak date", "Trough date", "Recovery date", "Depth",
-                     "Days peak to trough", "Days trough to recovery"])
-    r += 2
+    # ---- Episodes ----
+    put(epi, 1, 1, f"Episodes that fell {min(levels):.0%} or more, with the selected case", bold=True, size=14)
+    selection(epi, "level", "drop", "wait", "result")
+    head(epi, 5, ["Episode", "Peak date", "Trough date", "Recovery date", "Depth", "Days peak to trough",
+                  "Days trough to recovery", "Signal date", "Drop arrived?", "Buy now", "Wait for lower",
+                  "Value of waiting"])
+    r = 6
     for k, (a, b, rec) in enumerate(eps):
         if depth[k] > -min(levels) + 1e-12:
             continue
         low = a + int(np.argmin(p[a:b]))
-        values = [(k + 1, "0"), (dates[a].to_pydatetime(), "yyyy-mm-dd"),
-                  (dates[low].to_pydatetime(), "yyyy-mm-dd"),
-                  (dates[rec].to_pydatetime() if rec is not None else "open", "yyyy-mm-dd"),
-                  (float(depth[k]), PCT), ((dates[low] - dates[a]).days, "#,##0"),
-                  ((dates[rec] - dates[low]).days if rec is not None else "open", "#,##0")]
-        for c, (v, fmt) in enumerate(values, 1):
-            put(ws, r, c, v, fmt, color="0000FF")
+        for c, (v, fmt) in enumerate([
+                (k + 1, "0"), (dates[a].to_pydatetime(), "yyyy-mm-dd"),
+                (dates[low].to_pydatetime(), "yyyy-mm-dd"),
+                (dates[rec].to_pydatetime() if rec is not None else "open", "yyyy-mm-dd"),
+                (float(depth[k]), PCT), ((dates[low] - dates[a]).days, "#,##0"),
+                ((dates[rec] - dates[low]).days if rec is not None else "open", "#,##0")], 1):
+            put(epi, r, c, v, fmt, color="0000FF")
+        crit = (f'{col("Episode")},$A{r},{col("Drawdown level")},{LEVEL},{col("Result months")},{RESULT},'
+                f'{col("Wait months")},{WAIT},{col("Further drop")},{DROP}')
+        for c, name, fmt in ((8, "Signal date", "yyyy-mm-dd"), (9, "Fell further in time", None),
+                             (10, "Buy now", PCT), (11, "Wait for lower", PCT), (12, "Wait - now", PCT)):
+            f = f"SUMIFS({col(name)},{crit})"
+            if c == 9:
+                f = f'IF({f}=1,"yes","no")'
+            put(epi, r, c, f'=IF(COUNTIFS({crit})=0,"-",{f})', fmt)
         r += 1
+    put(epi, r + 1, 1, '"-" = no completed case: the level was not reached, or the result period has not ended.',
+        italic=True)
+    epi.freeze_panes = "B6"
+    widths(epi, 10, 16, 12)
 
-    for c, w in enumerate([34, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18], 1):
-        ws.column_dimensions[get_column_letter(c)].width = w
-    for c in range(13, len(FURTHER_DROPS) + 3):    # extra columns used by the maps
-        ws.column_dimensions[get_column_letter(c)].width = 18
+    # ---- Guide ----
+    put(guide, 1, 1, "Guide", bold=True, size=14)
+    items = [
+        ("Signal", "First daily close at the drawdown level or more below the all-time high, once per episode."),
+        ("Further drop", "Extra fall measured from the signal close."),
+        ("Buy now", "Invest at the signal close."),
+        ("Wait for lower", "Buy at the first close lower than the signal close by the further drop or more; otherwise when the wait ends."),
+        ("Half and half", "Half now, half by the wait rule."),
+        ("Wait for rebound", "Buy at the first close above the lowest close since the signal by the further drop; otherwise when the wait ends."),
+        ("Value of waiting", "Return if waiting minus return if buying now, same end date. Above 0 = waiting did better."),
+        ("MAE / MFE", "Lowest / highest close from the signal to the result date, relative to the signal close."),
+        ("Cash", f"Earns {CASH_RATE:.0%} a year while waiting (assumed)."),
+        ("Evidence", f"Fewer than {MIN_CASES} cases is flagged. Many combinations are tested, so some look good by chance."),
+        ("Limits", "Full price history, daily closes only, no costs or taxes. Past results are not forecasts."),
+        ("Suggested order", "Summary, then Map, Path, Levels, Robustness and Episodes."),
+        ("Data and Stats tabs", "Data: one row per case. Stats: summary numbers the result tabs look up. Re-run the script to update them.")]
+    for r, (a, b) in enumerate(items + list(info), 3):
+        put(guide, r, 1, a, bold=True)
+        put(guide, r, 2, b).alignment = Alignment(wrap_text=True, vertical="top")
+        guide.cell(r, 1).alignment = Alignment(vertical="top")
+    guide.column_dimensions["A"].width = 22
+    guide.column_dimensions["B"].width = 100
     return True
 
 
@@ -409,17 +539,11 @@ def build_standalone(prices, name, source, out, levels=DRAWDOWN_LEVELS):
         raise SystemExit("DRAWDOWN_LEVELS must be decimals between 0 and 1 (0.10 = 10%).")
     wb = Workbook()
     blank = wb.active
-    if not add_after_drawdown(wb, prices.index, prices.values, levels):
+    info = [("Instrument", name), ("Data source", source), ("Run date", f"{dt.date.today():%Y-%m-%d}"),
+            ("Prices", f"{prices.index[0]:%Y-%m-%d} to {prices.index[-1]:%Y-%m-%d}")]
+    if not add_after_drawdown(wb, prices.index, prices.values, levels, info):
         raise SystemExit("No workbook written.")
     wb.remove(blank)
-    notes = wb.create_sheet("Notes")
-    for r, (item, detail) in enumerate([
-            ("Instrument", name), ("Data source", source), ("Run date", f"{dt.date.today():%Y-%m-%d}"),
-            ("Prices", f"{prices.index[0]:%Y-%m-%d} to {prices.index[-1]:%Y-%m-%d}")], 1):
-        notes.cell(r, 1, item).font = Font(name="Arial", bold=True)
-        notes.cell(r, 2, detail).font = Font(name="Arial")
-    notes.column_dimensions["A"].width = 18
-    notes.column_dimensions["B"].width = 100
     for ws in wb.worksheets:
         ws.page_setup.orientation = "landscape"
         ws.sheet_properties.pageSetUpPr.fitToPage = True

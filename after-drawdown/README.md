@@ -20,7 +20,7 @@ python after_drawdown.py --ticker ^GSPC
 python after_drawdown.py --csv prices.csv      # Date + 'Adj Close' or 'Close'
 ```
 
-The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the name. The workbook has three tabs: After Drawdown, After Drawdown Data and Notes. At least about 300 daily prices are needed.
+The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the name. The workbook tabs are listed under **Workbook tabs** below. At least about 300 daily prices are needed.
 
 ## How it works
 
@@ -33,7 +33,7 @@ The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the
 
 **Example (made-up figures):** the drawdown level is 20%, the further drop 10% and the longest wait 3 months. With a high of 100, the signal is a close at 80 or lower. If it closes at exactly 80, the waiting rule looks for 72 or lower. If buying now returns 15% and waiting returns 22% by the result date, the value of waiting is +7 points.
 
-## Signal, terms and sheet sections
+## Signal and terms
 
 **Signal:** the first daily close at the drawdown level or more below the all-time high. It counts once per episode and resets when the old high is regained.
 
@@ -50,17 +50,23 @@ The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the
 | Value of waiting | Return on the money if waiting minus return if buying now. Above 0 = waiting did better |
 | MAE / MFE | Lowest / highest close from the signal to the result date, relative to the signal close |
 
-| Section | Content |
-|---|---|
-| 1. Today | Current drawdown and the deepest level already signalled, as of the last price date |
-| 2. Choose a case | Yellow cells: drawdown level, result period, further drop and longest wait, used by sections 3 to 5; the result period also drives 5b, which has its own wait drop-down |
-| 3. Value of waiting | Average, number of cases and share of cases where waiting won, for each further drop and wait |
-| 4. What happens next | Chance of a further fall; fall first, rise first or neither (same size both ways); days to the lower price; cost when it never came; chance of regaining the old high |
-| 5. Entry rules | The four rules side by side, including 5th percentile and worst case |
-| 5b. Value of waiting map | One table with its own longest-wait drop-down: drawdown levels as rows, further drops as columns, average value of waiting in the cells, with a case count per row. Green = waiting did better, red = buying now did better (colour is capped at ±50%); grey italic rows have fewer than 10 cases; `n/a` = no cases, or a wait longer than the result period |
-| 6. Every level | Buy-now results and value of waiting for each drawdown level, with an any-day baseline for the mean, median and % positive |
-| 7. Robustness | Earlier and later half of the cases, and without the 3 deepest crashes |
-| 8. Episodes | Dates, depth and duration of each fall |
+## Workbook tabs
+
+Set the **drawdown level, further drop, longest wait and result period** in the yellow cells on Summary. The other tabs follow them and show the current selection at the top.
+
+| Tab | Question | Content | Selections used |
+|---|---|---|---|
+| Summary | Where are we, and how do the choices compare? | Today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
+| Map | Which drawdown levels and further drops favored waiting? | Drawdown levels by further drops, with a **Show** drop-down: average value, median value, share waiting won, share drop arrived | Wait, result period |
+| Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting, share won, drop arrived, fall or rise first, neither, cost of missing, old high regained); days until the drop arrived below | Drawdown level, result period |
+| Levels | What happened at each drawdown level? | Buy-now returns, MAE, MFE, value of waiting, and an any-day baseline | Further drop, wait, result period |
+| Robustness | Does it hold up? | All cases, earlier half, later half, without the 3 deepest crashes, and whether the sign matches | Further drop, wait, result period |
+| Episodes | Which cases are behind it? | Every fall with its dates, and its result for the selection (`-` = no completed case) | All four |
+| Guide | How to read it | Definitions, assumptions, data source and run date | |
+| Data | Source rows | One row per case and setting | |
+| Stats | Lookup table | Summary numbers for every combination, read by the result tabs | |
+
+**Map colours:** in the value views green means waiting did better and red means buying now did better (darker beyond 15%). Share waiting won is green above 50% and red below. Share drop arrived uses darker blue for more often. A grey cell means the drop never arrived within the wait. Rows with fewer than 5 cases (`MIN_COLOR_CASES`) are otherwise left uncoloured, in grey italics. A gold row label marks the deepest level already signalled in the current drawdown.
 
 ## What value of waiting means
 
@@ -80,41 +86,31 @@ Positive means waiting did better, negative means buying now did better.
 | Return | +20% | +50% | +9.1% |
 | Value of waiting | | +30% | -10.9% |
 
-Each cell in section 3a is the average of this figure over all past cases. A value of +30% is not a 30% return (both choices may have lost money), not the share of cases where waiting won (see 3c), and not an expected future gain. The examples assume cash earns 0% while waiting; a higher `CASH_RATE` adds interest to the waiting choice.
+The average value views show this figure averaged over past cases. A value of +30% is not a 30% return (both choices may have lost money), not the share of cases where waiting won (see Share waiting won), and not an expected future gain. The examples assume cash earns 0% while waiting; a higher `CASH_RATE` adds interest to the waiting choice.
 
 ## What the wait columns (1M, 3M, 6M, 12M) mean
 
 Each column is the **longest** you wait for the lower price. The result date stays the same: the selected number of months after the signal. If the drop has not arrived by the deadline, you buy at the deadline price. With a 12-month wait and a 12-month result, a miss means the money stays in cash for the whole period.
 
-Columns differ because a longer wait gives the drop more time to arrive, and changes when and at what price you buy if it does not. A longer wait is not always better. Compare 4a (how often the drop arrived) with 4f (what a miss cost).
+Columns differ because a longer wait gives the drop more time to arrive, and changes when and at what price you buy if it does not. A longer wait is not always better. On Path, compare **Drop arrived** with **Value of waiting when drop missed**.
 
 ## Interpreting the results
 
-Pick a case in the yellow cells, then ask these in order:
+Pick a case on Summary, then ask these in order:
 
-| Question | Section | How to read it |
+| Question | Where | How to read it |
 |---|---|---|
-| Is there enough evidence? | 3b | Fewer than 10 cases is weak |
-| Did waiting pay on average? | 3a | Positive favors waiting; negative favors buying now |
-| How often did it win? | 3c | A positive average with a low win rate means a few big wins carry it |
-| Did the further drop come? | 4a, 4e | How often, and how many days it took |
-| What did missing it cost? | 4f | Average value of waiting when the lower price never came |
-| How bad could it get? | 5 | Compare the 5th percentile and worst case |
-| Is it consistent? | 7 | The sign should hold across both halves and without the deepest crashes |
+| Is there enough evidence? | Summary: Past cases | Fewer than 10 cases is weak |
+| Did waiting pay? | Map: Average and Median value | Positive favors waiting. If the average and median disagree, a few big cases may drive the average |
+| How often did it win? | Map: Share waiting won | A positive average with a low win rate means a few big wins carry it |
+| Did the further drop come? | Path: Drop arrived, and days below | How often, and how long it took |
+| What did missing it cost? | Summary, or Path | Value of waiting when the drop did not arrive |
+| How bad could it get? | Summary: Compare | 5th percentile and worst case |
+| Is it consistent? | Robustness | The sign should match across all four columns |
 
 A high chance of a further drop does not by itself mean you should wait: the gain when it comes has to outweigh the cost when it does not.
 
-Trust a result more when there are many cases, neighbouring grid cells agree and section 7 holds up. If these conflict, treat it as no clear edge. Half and half is then a compromise, not a proven winner.
-
-## Which selections affect what
-
-| Section | Driven by |
-|---|---|
-| 1 | The last price date in the data |
-| 3 and 4 | Yellow drawdown level and result period; all further drops and waits are shown |
-| 5 | All four yellow cells |
-| 5b | Yellow result period and the map's own wait drop-down; all drawdown levels and further drops are shown |
-| 6 and 7 | Fixed headline wait and result period (`HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS`; 3 and 12 months), whatever is selected |
+Trust a result more when there are many cases, neighbouring Map cells agree and Robustness holds up. If these conflict, treat it as no clear edge. Half and half is then a compromise, not a proven winner.
 
 ## Cautions
 
@@ -134,15 +130,16 @@ At the top of `after_drawdown.py`:
 | `FURTHER_DROPS` | Further falls to wait for (also the rebound size) |
 | `WAIT_MONTHS` | Longest waits |
 | `RESULT_MONTHS` | Result periods |
-| `HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS` | Fixed case used by sections 6 and 7 |
+| `HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS` | Wait and result period selected when the workbook opens |
 | `CASH_RATE` | Assumed yearly cash yield while waiting |
 | `MIN_CASES` | Fewer cases than this is flagged |
-| `CRASHES_EXCLUDED` | Deepest episodes left out in section 7 |
+| `MIN_COLOR_CASES` | Map rows with fewer cases get no colour |
+| `CRASHES_EXCLUDED` | Deepest episodes left out on Robustness |
 
 ## Notes and limitations
 
-Cash earns the yearly rate in `CASH_RATE` while waiting (currently 0%). Signals without a complete result period are left out, so recent episodes may be missing from longer horizons. Cases at different drawdown levels come from the same episodes, and their result periods can overlap. Daily closes only; no costs or taxes. Settings are at the top of `after_drawdown.py`; after changing them or the prices, re-run the script. Sections 3 to 5b are live formulas on After Drawdown Data; sections 1 and 6 to 8 are stored values.
+Cash earns the yearly rate in `CASH_RATE` while waiting (currently 0%). Signals without a complete result period are left out, so recent episodes may be missing from longer horizons. Cases at different drawdown levels come from the same episodes, and their result periods can overlap. Daily closes only; no costs or taxes. Settings are at the top of `after_drawdown.py`; after changing them or the prices, re-run the script. Result tabs use formulas that look up the selection in Stats and Data. Stats, the Today block, the episode dates and the baseline are stored values, so editing Data does not recalculate Stats.
 
 ## Testing status
 
-Run on slices of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`). The cells of the value of waiting map (5b) matched a separate calculation from the data tab after recalculating in LibreOffice. Not every section was independently recalculated. Not tested in Microsoft Excel.
+Run on a slice of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`) and recalculated in LibreOffice. Over six selections, the checked cells on Summary, Map, Path, Levels, Robustness and Episodes matched a separate calculation from the Data tab, with no formula errors. The Data rows were identical to the previous layout's. Not tested in Microsoft Excel.
