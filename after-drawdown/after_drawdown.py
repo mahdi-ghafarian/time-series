@@ -564,7 +564,8 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     widths(dly, 30, 12, 3 + len(WAIT_MONTHS))
 
     # ---- Path ----
-    measures = [("Value of waiting (average)", "diff_mean", PCT), ("Share waiting won", "win", PCT),
+    measures = [("Value of waiting (average)", "diff_mean", PCT), ("Value of waiting (median)", "diff_median", PCT),
+                ("Share waiting won", "win", PCT),
                 ("Drop arrived", "arrived", PCT), ("Fell by that much before rising", "fall_first", PCT),
                 ("Rose by that much before falling", "rise_first", PCT), ("Neither", "neither", PCT),
                 ("Value of waiting when drop missed", "missed", PCT),
@@ -574,32 +575,64 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     put(path, 4, 1, "Show", bold=True)
     selector(path, "B4", "Drop arrived", [m[0] for m in measures], None)
     path.merge_cells("B4:D4")
-    head(path, 6, ["Further drop \\ longest wait"] + [f"{w}M" for w in WAIT_MONTHS])
+    head(path, 6, ["Further drop \\ longest wait"] + list(WAIT_MONTHS), '0"M"')
     put(path, 7, 1, "Cases", bold=True)
     for j, w in enumerate(WAIT_MONTHS):
         put(path, 7, 2 + j, "=" + cases(wait=str(w), drop=repr(float(FURTHER_DROPS[0]))), "0", bold=True)
+    p_end = 7 + len(FURTHER_DROPS)
+    days_top = p_end + 4
+    p_helper = days_top + len(FURTHER_DROPS) + 6    # hidden: cases where the drop arrived
     for i, drop in enumerate(FURTHER_DROPS):
         r = 8 + i
         put(path, r, 1, drop, PCT, bold=True)
         for j, w in enumerate(WAIT_MONTHS):
-            kw = dict(wait=str(w), drop=f"$A{r}")
+            kw = dict(wait=f"{get_column_letter(2 + j)}$6", drop=f"$A{r}")
             f = look(measures[-1][1], **kw)
             for label, field, _ in reversed(measures[:-1]):
                 f = f'IF($B$4="{label}",{look(field, **kw)},{f})'
-            put(path, r, 2 + j, "=" + f, PCT)
-    for row in path[f"B8:{get_column_letter(len(WAIT_MONTHS) + 1)}{7 + len(FURTHER_DROPS)}"]:
-        for cell in row:
-            cell.number_format = PCT
-    put(path, 9 + len(FURTHER_DROPS), 1, f"Fewer than {MIN_CASES} cases (see the Cases row) is weak evidence.",
-        italic=True)
-    days_top = 11 + len(FURTHER_DROPS)
+            put(path, r, 2 + j, "=" + f, PCT).alignment = Alignment(horizontal="right")
+            put(path, p_helper + i, 2 + j, "=" + look("arrived_n", **kw), "0")
+        path.row_dimensions[p_helper + i].hidden = True
+    put(path, p_end + 2, 1, f"Fewer than {MIN_CASES} cases (see the Cases row) is weak evidence.", italic=True)
     band(path, days_top, "Average days until the drop arrived (cases where it did)", len(WAIT_MONTHS) + 1)
-    head(path, days_top + 1, ["Further drop \\ longest wait"] + [f"{w}M" for w in WAIT_MONTHS])
+    head(path, days_top + 1, ["Further drop \\ longest wait"] + list(WAIT_MONTHS), '0"M"')
     for i, drop in enumerate(FURTHER_DROPS):
         r = days_top + 2 + i
         put(path, r, 1, drop, PCT, bold=True)
         for j, w in enumerate(WAIT_MONTHS):
-            put(path, r, 2 + j, "=" + look("days", wait=str(w), drop=f"$A{r}"), "0")
+            put(path, r, 2 + j, "=" + look("days", wait=f"{get_column_letter(2 + j)}${days_top + 1}", drop=f"$A{r}"),
+                "0").alignment = Alignment(horizontal="right")
+
+    def prule(ref, formula, fill):
+        path.conditional_formatting.add(ref, FormulaRule(
+            formula=[formula], stopIfTrue=True, fill=PatternFill("solid", start_color=fill, end_color=fill),
+            font=Font(color="7F7F7F") if fill == "D9D9D9" else None))
+
+    last_p = get_column_letter(len(WAIT_MONTHS) + 1)
+    grid = f"B8:{last_p}{p_end}"
+    days_grid = f"B{days_top + 2}:{last_p}{days_top + 1 + len(FURTHER_DROPS)}"
+    prule(grid, f"AND(B$7>0,N(B{p_helper})=0)", "D9D9D9")
+    prule(days_grid, f"AND(B$7>0,N(B{p_helper})=0)", "D9D9D9")
+    values = ", ".join(f'$B$4="{m[0]}"' for m in measures if m[1] in ("diff_mean", "diff_median", "missed"))
+    shares = ", ".join(f'$B$4="{m[0]}"' for m in measures if m[1] in ("arrived", "fall_first", "rise_first",
+                                                                       "neither", "regained"))
+    v0 = "B8"
+    val = f"ISNUMBER({v0}),OR({values})"
+    won = f'ISNUMBER({v0}),$B$4="Share waiting won"'
+    came = f"ISNUMBER({v0}),OR({shares})"
+    for cond, fill in ((f"{val},{v0}>=0.15", "63BE7B"), (f"{val},{v0}>0", "C6EFCE"),
+                       (f"{val},{v0}<=-0.15", "F8696B"), (f"{val},{v0}<0", "FFC7CE"),
+                       (f"{won},{v0}>=0.65", "63BE7B"), (f"{won},{v0}>0.5", "C6EFCE"),
+                       (f"{won},{v0}<=0.35", "F8696B"), (f"{won},{v0}<0.5", "FFC7CE"),
+                       (f"{came},{v0}>=0.66", "5B9BD5"), (f"{came},{v0}>=0.33", "BDD7EE")):
+        prule(grid, f"AND({cond})", fill)
+    for k, text in enumerate([
+            "Value views (average, median, when the drop missed): green = waiting did better, red = buying now did better "
+            "(darker beyond 15%).",
+            "Share waiting won: green above 50%, red below. Other shares: darker blue = more often.",
+            "Grey cell = the drop was never reached in any case within the wait."], days_top + len(FURTHER_DROPS) + 3):
+        put(path, k, 1, text, italic=True)
+    wb.move_sheet("Path", offset=(wb.sheetnames.index("Drawdowns") + 1) - wb.sheetnames.index("Path"))
     path.freeze_panes = "B8"
     widths(path, 34, 14, len(WAIT_MONTHS) + 1)
 
@@ -725,7 +758,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         ("Cash", f"Earns {CASH_RATE:.0%} a year while waiting (assumed)."),
         ("Evidence", f"Fewer than {MIN_CASES} cases is flagged. Many combinations are tested, so some look good by chance."),
         ("Limits", "Full price history, daily closes only, no costs or taxes. Past results are not forecasts."),
-        ("Suggested order", "Summary, then Drawdowns, Map, Delay, Path, Levels, Robustness and Episodes."),
+        ("Suggested order", "Summary, then Drawdowns, Path, Map, Delay, Levels, Robustness and Episodes."),
         ("Data, Stats and DelayStats tabs", "Data: one row per case. Stats and DelayStats: summary numbers the result tabs look up. Re-run the script to update them.")]
     for r, (a, b) in enumerate(items + list(info), 3):
         put(guide, r, 1, a, bold=True)

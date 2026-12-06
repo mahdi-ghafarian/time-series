@@ -58,9 +58,9 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 |---|---|---|---|
 | Summary | Where are we, and how do the choices compare? | Today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
 | Drawdowns | How far did the market fall, and how long did it take? | The current drawdown compared with past falls; for each level: frequency, final depth, further fall after the signal, days to bottom and recovery; and how often a fall went on to deeper levels. Outcomes use recovered episodes only; open ones are counted separately | None |
+| Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting average and median, share won, drop arrived, fall or rise first, neither, value when the drop missed, old high regained), coloured like Map; days until the drop arrived below | Drawdown level, result period |
 | Map | Which further drops and waits favored waiting? | Further drops (rows) by longest waits (columns), with a **Show** drop-down: average value, median value, share waiting won, share drop arrived | Drawdown level, result period |
 | Delay | Does simply buying later help, whatever the price? | Drawdown levels by delay (`WAIT_MONTHS`), with a **Show** drop-down: average value, median value, share delaying won, worst case. Value of delaying = return buying after the delay minus return buying at the signal | Result period |
-| Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting, share won, drop arrived, fall or rise first, neither, cost of missing, old high regained); days until the drop arrived below | Drawdown level, result period |
 | Levels | What happened at each drawdown level? | Buy-now returns, MAE, MFE, value of waiting, and an any-day baseline | Further drop, wait, result period |
 | Robustness | Does it hold up? | All cases, earlier half, later half, without the 3 deepest crashes, and whether the sign matches | Further drop, wait, result period |
 | Episodes | Which cases are behind it? | Every fall with its dates, and its result for the selection (`-` = no completed case) | All four |
@@ -69,6 +69,8 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Stats, DelayStats | Lookup tables | Summary numbers for every combination, read by the result tabs | |
 
 **Map colours:** in the value views green means waiting did better and red means buying now did better (darker beyond 15%). Share waiting won is green above 50% and red below. Share drop arrived uses darker blue for more often. A grey cell means the drop never arrived within the wait. If the selected drawdown level has fewer than 5 cases (`MIN_COLOR_CASES`), the numbers are left uncoloured, in grey italics. The Cases row shows the number of past signals at the selected level.
+
+**Path colours:** the same scheme as Map for every measure: green and red for the value views and share waiting won, darker blue for the other shares. A grey cell means the drop was never reached in any case within the wait. Few cases are not greyed out; check the Cases row.
 
 ## What value of waiting means
 
