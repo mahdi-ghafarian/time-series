@@ -57,7 +57,6 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Tab | Question | Content | Selections used |
 |---|---|---|---|
 | Summary | Where are we, and how do the choices compare? | Today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
-| Decision | Should I wait for a further drop, or buy now? | A one-sentence summary of how many settings (further drops up to 20%, every wait) favoured waiting, buying now, or were mixed or too thin; the setting-by-setting grid and numbers behind it; and the delay-only result. A setting favours waiting only if its average, median and share of wins all agree and it has at least 10 cases. A verdict needs 75% of scored settings to agree | Drawdown level, result period |
 | Drawdowns | How far did the market fall, and how long did it take? | The current drawdown compared with past falls; for each level: frequency, final depth, further fall after the signal, days to bottom and recovery; and how often a fall went on to deeper levels. Outcomes use recovered episodes only; open ones are counted separately | None |
 | Map | Which drawdown levels and further drops favored waiting? | Drawdown levels by further drops, with a **Show** drop-down: average value, median value, share waiting won, share drop arrived | Wait, result period |
 | Delay | Does simply buying later help, whatever the price? | Drawdown levels by delay (`WAIT_MONTHS`), with a **Show** drop-down: average value, median value, share delaying won, worst case. Value of delaying = return buying after the delay minus return buying at the signal | Result period |
@@ -137,8 +136,6 @@ At the top of `after_drawdown.py`:
 | `CASH_RATE` | Assumed yearly cash yield while waiting |
 | `MIN_CASES` | Fewer cases than this is flagged |
 | `MIN_COLOR_CASES` | Map rows with fewer cases get no colour |
-| `DECISION_MAX_DROP` | Largest further drop scored on Decision |
-| `DECISION_AGREE` | Share of scored settings that must agree for a verdict |
 | `CRASHES_EXCLUDED` | Deepest episodes left out on Robustness |
 
 ## Notes and limitations
