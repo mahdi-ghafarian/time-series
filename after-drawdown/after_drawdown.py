@@ -476,9 +476,9 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     pos = f"MATCH(MAX({rng('H')}),{rng('H')},0)"
     pick = lambda c: f"INDEX({rng(c)},{pos})"
     put(summary, 3, 1,
-        f'=IF(COUNT({rng("E")})=0,"Verdict: no completed cases for this level and result period.",'
-        f'IF(COUNT({rng("H")})=0,"Verdict: none of the "&COUNT({rng("E")})&" options tested (delays, and further drops by waits) has clearly helped. Buying now has been as good or better.",'
-        f'"Verdict: "&{pick("A")}&" (median "&TEXT({pick("E")},"+0.0%;-0.0%")&", waiting won "&TEXT({pick("F")},"0%")'
+        f'=IF(COUNT({rng("E")})=0,"Verdict ("&TEXT({LEVEL},"0%")&" drawdown, "&{RESULT}&"M result): no completed cases.",'
+        f'IF(COUNT({rng("H")})=0,"Verdict ("&TEXT({LEVEL},"0%")&" drawdown, "&{RESULT}&"M result): none of the "&COUNT({rng("E")})&" options tested (delays, and further drops by waits) has clearly helped. Buying now has been as good or better.",'
+        f'"Verdict ("&TEXT({LEVEL},"0%")&" drawdown, "&{RESULT}&"M result): "&{pick("A")}&" (median "&TEXT({pick("E")},"+0.0%;-0.0%")&", waiting won "&TEXT({pick("F")},"0%")'
         f'&IF(ISNUMBER({pick("G")}),", drop arrived "&TEXT({pick("G")},"0%"),"")&", "&{pick("D")}&" cases). '
         f'Best of "&COUNT({rng("E")})&" options tested; check Path and Delay for neighbours."'
         f'&IF({pick("D")}<{MIN_CASES}," FEW CASES: weak evidence.","")))', bold=True, color="1F3864")

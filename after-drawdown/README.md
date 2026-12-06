@@ -71,7 +71,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 
 ## Quick decision process
 
-The line at the top of Summary (the verdict) scans every delay and every further drop by wait for the selected level and result period, and names the best option: a positive median value of waiting with waiting winning more than half the time. Options with at least `MIN_CASES` cases rank ahead of those with fewer. It is the best of many options tested, so some of it is chance; check that neighbouring cells on Path and Delay agree. If no option qualifies it says to buy now. The options are listed on the Scan tab.
+The line at the top of Summary (the verdict) scans every delay and every further drop by wait for the selected drawdown level and result period (change either on Summary and the verdict changes), and names the best option: a positive median value of waiting with waiting winning more than half the time. Options with at least `MIN_CASES` cases rank ahead of those with fewer. It is the best of many options tested, so some of it is chance; check that neighbouring cells on Path and Delay agree. If no option qualifies it says to buy now. The options are listed on the Scan tab.
 
 1. **Summary:** pick the drawdown level and set Result after to your real holding period. Read Cases; under 10 is weak evidence.
 2. **Delay:** compare average value, median value and share delaying won for each delay. If they are near zero or negative, buy now.
