@@ -41,10 +41,6 @@ CASH_RATE = 0.0
 MIN_CASES = 10
 # Map tab: rows with fewer cases than this get no colour
 MIN_COLOR_CASES = 5
-# Decision tab: only further drops up to this size are scored
-DECISION_MAX_DROP = 0.20
-# Decision tab: share of settings that must agree for a verdict
-DECISION_AGREE = 0.75
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
 # -------------------------------------------------------
@@ -567,84 +563,6 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     dly.freeze_panes = "D7"
     widths(dly, 30, 12, 3 + len(WAIT_MONTHS))
 
-    # ---- Decision (plain statistical summary of the selected case) ----
-    dec = wb.create_sheet("Decision", wb.sheetnames.index("Summary") + 1)
-    d_drops = [d for d in FURTHER_DROPS if d <= DECISION_MAX_DROP + 1e-9]
-    nw = len(WAIT_MONTHS)
-    put(dec, 1, 1, "Decision: wait for a further drop, or buy now?", bold=True, size=14)
-    selection(dec, "level", "result")
-    band(dec, 5, "WHAT THE HISTORY SAYS", 8)
-    s_top = 18                       # first row of the setting-by-setting block
-    g1 = s_top + 2                   # first status row
-    g2 = g1 + len(d_drops) + 4       # first row of the average-value grid
-    status = f"$B${g1}:${get_column_letter(1 + nw)}${g1 + len(d_drops) - 1}"
-    for r, (label, f, fmt) in enumerate([
-            ("Past cases at this drawdown level", "=" + cases(wait=WAIT_MONTHS[0], drop=repr(float(d_drops[0]))), "0"),
-            ("Settings tested (further drop and wait)", f'=COUNTIF({status},"?*")-COUNTIF({status},"n/a")', "0"),
-            ("Waiting did better", f'=COUNTIF({status},"waiting")', "0"),
-            ("Buying now did better", f'=COUNTIF({status},"buy now")', "0"),
-            ("Mixed", f'=COUNTIF({status},"mixed")', "0"),
-            ("Too few cases to score", f'=COUNTIF({status},"few cases")', "0")], 10):
-        put(dec, r, 1, label)
-        put(dec, r, 2, f, fmt)
-    used = "(B12+B13+B14)"
-    verdict = (f'=IF(B11=0,"The wait is longer than the result period. Change it on Summary.",'
-               f'IF({used}=0,"Not enough history at this drawdown level: "&B10&" past cases, "&{MIN_CASES}&" needed. No conclusion.",'
-               f'IF(B12/{used}>={DECISION_AGREE},"Waiting did better in most settings ("&B12&" of "&{used}&").",'
-               f'IF(B13/{used}>={DECISION_AGREE},"Buying now did better in most settings ("&B13&" of "&{used}&").",'
-               f'"No clear edge: the results are mixed across settings ("&B12&" favour waiting, "&B13&" favour buying now, "&B14&" mixed)."))))')
-    put(dec, 6, 1, verdict, bold=True, size=12, color="1F3864").alignment = Alignment(wrap_text=True, vertical="top")
-    dec.merge_cells("A6:H6")
-    dec.row_dimensions[6].height = 36
-    put(dec, 7, 1, f"A setting counts for waiting when its average, its median and its share of wins (above 50%) all "
-        f"favour waiting, with at least {MIN_CASES} cases. A verdict needs {DECISION_AGREE:.0%} of the scored settings "
-        "to agree. A statistical summary of the past, not a forecast or advice.", italic=True).alignment = Alignment(
-        wrap_text=True, vertical="top")
-    dec.merge_cells("A7:H7")
-    dec.row_dimensions[7].height = 40
-    put(dec, 16, 1, "Change the drawdown level and result period on the Summary tab.", italic=True, color="808080")
-
-    band(dec, s_top, f"SETTING BY SETTING: further drops up to {DECISION_MAX_DROP:.0%}, by longest wait", 8)
-    head(dec, s_top + 1, ["Further drop \\ longest wait"] + list(WAIT_MONTHS), '0"M"')
-    for i, drop in enumerate(d_drops):
-        r = g1 + i
-        put(dec, r, 1, drop, PCT, bold=True)
-        for j, wait in enumerate(WAIT_MONTHS):
-            kw = dict(drop=f"$A{r}", wait=f"{get_column_letter(2 + j)}${s_top + 1}")
-            f = (f'=IF({kw["wait"]}>{RESULT},"n/a",IF(N({look("cases", **kw)})<{MIN_CASES},"few cases",'
-                 f'IF(AND({look("diff_mean", **kw)}>0,{look("diff_median", **kw)}>0,{look("win", **kw)}>0.5),"waiting",'
-                 f'IF(AND({look("diff_mean", **kw)}<0,{look("diff_median", **kw)}<0,{look("win", **kw)}<0.5),"buy now","mixed"))))')
-            put(dec, r, 2 + j, f).alignment = Alignment(horizontal="center")
-    area = f"B{g1}:{get_column_letter(1 + nw)}{g1 + len(d_drops) - 1}"
-    for text, fill, color in (("waiting", "C6EFCE", "000000"), ("buy now", "FFC7CE", "000000"),
-                              ("mixed", "FFFFFF", "000000"), ("few cases", "FFFFFF", "808080"),
-                              ("n/a", "FFFFFF", "808080")):
-        dec.conditional_formatting.add(area, FormulaRule(
-            formula=[f'B{g1}="{text}"'], fill=PatternFill("solid", start_color=fill, end_color=fill),
-            font=Font(color=color, italic=color != "000000")))
-
-    band(dec, g2 - 2, "THE NUMBERS BEHIND IT: average value of waiting (points of return)", 8)
-    head(dec, g2 - 1, ["Further drop \\ longest wait"] + list(WAIT_MONTHS), '0"M"')
-    for i, drop in enumerate(d_drops):
-        r = g2 + i
-        put(dec, r, 1, drop, PCT, bold=True)
-        for j, wait in enumerate(WAIT_MONTHS):
-            kw = dict(drop=f"$A{r}", wait=f"{get_column_letter(2 + j)}${g2 - 1}")
-            put(dec, r, 2 + j, "=" + look("diff_mean", **kw), PCT).alignment = Alignment(horizontal="right")
-    dec.conditional_formatting.add(f"B{g2}:{get_column_letter(1 + nw)}{g2 + len(d_drops) - 1}", FormulaRule(
-        formula=[f"AND(ISNUMBER(B{g2}),B{g2}>0)"], fill=PatternFill("solid", start_color="C6EFCE", end_color="C6EFCE")))
-    dec.conditional_formatting.add(f"B{g2}:{get_column_letter(1 + nw)}{g2 + len(d_drops) - 1}", FormulaRule(
-        formula=[f"AND(ISNUMBER(B{g2}),B{g2}<0)"], fill=PatternFill("solid", start_color="FFC7CE", end_color="FFC7CE")))
-    dl = g2 + len(d_drops) + 1
-    put(dec, dl, 1, "Delay only: buy after the wait, whatever the price", bold=True)
-    for j, wait in enumerate(WAIT_MONTHS):
-        put(dec, dl, 2 + j, "=" + dlook("diff_mean", LEVEL, f"{get_column_letter(2 + j)}${g2 - 1}"),
-            PCT).alignment = Alignment(horizontal="right")
-    put(dec, dl + 1, 1, "Positive = simply buying later did better, with no price condition. Negative = it did not.",
-        italic=True)
-    dec.freeze_panes = "A5"
-    widths(dec, 46, 13, 8)
-
     # ---- Path ----
     measures = [("Value of waiting (average)", "diff_mean", PCT), ("Share waiting won", "win", PCT),
                 ("Drop arrived", "arrived", PCT), ("Fell by that much before rising", "fall_first", PCT),
@@ -807,7 +725,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         ("Cash", f"Earns {CASH_RATE:.0%} a year while waiting (assumed)."),
         ("Evidence", f"Fewer than {MIN_CASES} cases is flagged. Many combinations are tested, so some look good by chance."),
         ("Limits", "Full price history, daily closes only, no costs or taxes. Past results are not forecasts."),
-        ("Suggested order", "Summary, then Decision, Drawdowns, Map, Delay, Path, Levels, Robustness and Episodes."),
+        ("Suggested order", "Summary, then Drawdowns, Map, Delay, Path, Levels, Robustness and Episodes."),
         ("Data, Stats and DelayStats tabs", "Data: one row per case. Stats and DelayStats: summary numbers the result tabs look up. Re-run the script to update them.")]
     for r, (a, b) in enumerate(items + list(info), 3):
         put(guide, r, 1, a, bold=True)
