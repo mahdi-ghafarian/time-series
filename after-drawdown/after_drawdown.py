@@ -448,6 +448,31 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         found = f"INDEX(DelayStats!${letter}$2:${letter}${nd},MATCH({key},DelayStats!$A$2:$A${nd},0))"
         return f'IFERROR(IF(ISBLANK({found}),"n/a",{found}),"n/a")'
 
+    # Verdict line on Summary: best delay at the selected level (helper cells sit to the right of DelayStats)
+    hc = len(dcols) + 2
+    HL = [get_column_letter(hc + k) for k in range(3)]
+    for c, t in zip(HL, ("delay_months", "median", "share_won")):
+        put(dstats, 1, hc + HL.index(c), t, bold=True)
+    for i, d in enumerate(WAIT_MONTHS, 2):
+        put(dstats, i, hc, d, "0")
+        put(dstats, i, hc + 1, "=" + dlook("diff_median", LEVEL, f"${HL[0]}{i}"), PCT)
+        put(dstats, i, hc + 2, "=" + dlook("win", LEVEL, f"${HL[0]}{i}"), PCT)
+    last = len(WAIT_MONTHS) + 1
+    med = f"DelayStats!${HL[1]}$2:${HL[1]}${last}"
+    pos = f"MATCH(MAX({med}),{med},0)"
+    best_d = f"INDEX(DelayStats!${HL[0]}$2:${HL[0]}${last},{pos})"
+    best_m = f"MAX({med})"
+    best_w = f"INDEX(DelayStats!${HL[2]}$2:${HL[2]}${last},{pos})"
+    detail = f'{best_d}&"M: median "&TEXT({best_m},"+0.0%;-0.0%")&", waiting won "&TEXT({best_w},"0%")'
+    put(summary, 3, 1,
+        f'=IF(COUNT({med})=0,"Verdict: no completed cases for this level and result period.",'
+        f'IF(AND({best_m}>0,N({best_w})>0.5),"Verdict: waiting has helped. Best delay "&{detail}&". Next: look for a drop target on Path.",'
+        f'"Verdict: no delay has clearly helped (best "&{detail}&"). Buying now has been as good or better.")'
+        f'&IF(B18<{MIN_CASES}," FEW CASES: weak evidence.",""))', bold=True, color="1F3864")
+    summary.merge_cells("A3:G3")
+    summary["A3"].alignment = Alignment(wrap_text=True, vertical="top")
+    summary.row_dimensions[3].height = 34
+
     dviews = [("Average value", "diff_mean"), ("Median value", "diff_median"),
               ("Share delaying won", "win"), ("Worst case", "worst")]
     put(dly, 1, 1, "Delay: buy a fixed time after the signal, whatever the price", bold=True, size=14)
@@ -697,6 +722,10 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         ("Cash", f"Earns {CASH_RATE:.0%} a year while waiting (assumed)."),
         ("Evidence", f"Fewer than {MIN_CASES} cases is flagged. Many combinations are tested, so some look good by chance."),
         ("Limits", "Full price history, daily closes only, no costs or taxes. Past results are not forecasts."),
+        ("Quick decision", "1 Summary: set level and result period, check Cases. 2 Delay: if no delay shows a positive median and over 50% won, buy now. "
+         "3 Otherwise pick the delay with the best median. 4 Path: look for a block of neighbouring green cells (median value, share won), not one cell. "
+         "5 Check Drop arrived and Value when drop missed. 6 Decide: buy now, wait, or half and half. "
+         "7 Fix the drop and wait from the middle of the green block and buy anyway when the wait ends."),
         ("Suggested order", "Summary, then Drawdowns, Path, Delay, Levels, Robustness and Episodes."),
         ("Data, Stats and DelayStats tabs", "Data: one row per case. Stats and DelayStats: summary numbers the result tabs look up. Re-run the script to update them.")]
     for r, (a, b) in enumerate(items + list(info), 3):

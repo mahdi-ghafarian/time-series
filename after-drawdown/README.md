@@ -56,7 +56,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 
 | Tab | Question | Content | Selections used |
 |---|---|---|---|
-| Summary | Where are we, and how do the choices compare? | Today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
+| Summary | Where are we, and how do the choices compare? | Verdict line (best delay at the selected level), today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
 | Drawdowns | How far did the market fall, and how long did it take? | The current drawdown compared with past falls; for each level: frequency, final depth, further fall after the signal, days to bottom and recovery; and how often a fall went on to deeper levels. Outcomes use recovered episodes only; open ones are counted separately | None |
 | Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting average and median, share won, drop arrived, fall or rise first, neither, value when the drop missed, old high regained), colour coded; days until the drop arrived below | Drawdown level, result period |
 | Delay | Does simply buying later help, whatever the price? | Drawdown levels by delay (`WAIT_MONTHS`), with a **Show** drop-down: average value, median value, share delaying won, worst case. Value of delaying = return buying after the delay minus return buying at the signal | Result period |
@@ -68,6 +68,18 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Stats, DelayStats | Lookup tables | Summary numbers for every combination, read by the result tabs | |
 
 **Path colours:** green means waiting did better and red means buying now did better (darker beyond 15%) in the value views; share waiting won is green above 50% and red below; the other shares use darker blue for more often. A grey cell means the drop was never reached in any case within the wait. Few cases are not greyed out; check the Cases row.
+
+## Quick decision process
+
+The line at the top of Summary (the verdict) covers steps 1 to 3 for the selected level.
+
+1. **Summary:** pick the drawdown level and set Result after to your real holding period. Read Cases; under 10 is weak evidence.
+2. **Delay:** compare average value, median value and share delaying won for each delay. If they are near zero or negative, buy now.
+3. **Pick the delay:** choose the one with the best median and a share clearly above 50%. A positive average with a negative median means waiting helped only in a few big cases.
+4. **Path:** set Show to value of waiting (median), then share waiting won. Look for a block of neighbouring green cells across further drop and wait, not one cell. Ignore grey cells.
+5. **Cost of missing the drop:** check Drop arrived and Value of waiting when drop missed. A drop that rarely arrives and costs a lot when missed is a poor plan.
+6. **Decide:** buy now if Delay shows no clear advantage or Path is mixed or red; wait only if both show a green cluster; half and half if unsure.
+7. **Set the plan in advance:** take the further drop and wait from the middle of the green block, not its best cell, and buy anyway when the wait ends.
 
 ## What value of waiting means
 
