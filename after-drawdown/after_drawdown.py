@@ -187,6 +187,31 @@ def drawdown_metrics(dates, p, eps, level):
     return out
 
 
+def delay_table(dates, p, eps, levels):
+    """Buy a fixed number of months after the signal, whatever the price, versus buying at the signal."""
+    rows = []
+    for level in levels:
+        for k, s in signals(p, eps, level):
+            for horizon in RESULT_MONTHS:
+                end_row = row_on(dates, s, horizon)
+                if end_row is None:
+                    continue
+                for delay in WAIT_MONTHS:
+                    j = row_on(dates, s, delay)
+                    if delay > horizon or j is None:
+                        continue
+                    grow = lambda row: (1 + CASH_RATE) ** ((dates[row] - dates[s]).days / 365.25) * p[end_row] / p[row]
+                    rows.append((level, horizon, delay, grow(j) - grow(s), grow(s) - 1))
+    df = pd.DataFrame(rows, columns=["level", "result", "delay", "diff", "now"])
+    out = []
+    for (level, horizon, delay), g in df.groupby(["level", "result", "delay"]):
+        out.append({"key": f"{round(level * 10000)}|{int(horizon)}|{int(delay)}", "level": level,
+                    "result": horizon, "delay": delay, "cases": len(g), "diff_mean": g["diff"].mean(),
+                    "diff_median": g["diff"].median(), "win": (g["diff"] > 0).mean(),
+                    "worst": g["diff"].min(), "now_mean": g["now"].mean()})
+    return pd.DataFrame(out)
+
+
 def add_after_drawdown(wb, dates, p, levels, info=()):
     for v, allowed in ((HEADLINE_WAIT_MONTHS, WAIT_MONTHS), (HEADLINE_RESULT_MONTHS, RESULT_MONTHS)):
         if v not in allowed:
@@ -467,6 +492,78 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     map_ws.freeze_panes = "C7"
     widths(map_ws, 30, 10, n)
 
+    # ---- Delay (buy a fixed time after the signal, whatever the price) ----
+    dly = wb.create_sheet("Delay", wb.sheetnames.index("Map") + 1)
+    dstats = wb.create_sheet("DelayStats")
+    dtab = delay_table(dates, p, eps, levels)
+    dcols = list(dtab.columns)
+    head(dstats, 1, dcols)
+    for r, row in enumerate(dtab.itertuples(index=False), 2):
+        for c, v in enumerate(row, 1):
+            put(dstats, r, c, v if isinstance(v, str) else float(v), color="0000FF")
+    nd = len(dtab) + 1
+    widths(dstats, 16, 14, len(dcols))
+
+    def dlook(field, level, delay):
+        letter = get_column_letter(dcols.index(field) + 1)
+        key = f'ROUND({level}*10000,0)&"|"&{RESULT}&"|"&{delay}'
+        found = f"INDEX(DelayStats!${letter}$2:${letter}${nd},MATCH({key},DelayStats!$A$2:$A${nd},0))"
+        return f'IFERROR(IF(ISBLANK({found}),"n/a",{found}),"n/a")'
+
+    dviews = [("Average value", "diff_mean"), ("Median value", "diff_median"),
+              ("Share delaying won", "win"), ("Worst case", "worst")]
+    put(dly, 1, 1, "Delay: buy a fixed time after the signal, whatever the price", bold=True, size=14)
+    selection(dly, "result")
+    put(dly, 4, 1, "Show", bold=True)
+    selector(dly, "B4", dviews[0][0], [v[0] for v in dviews], None)
+    dly.merge_cells("B4:C4")
+    head(dly, 6, ["Drawdown level \\ delay", "Cases", "Buy now: mean"] + [f"{d}M" for d in WAIT_MONTHS])
+    dfirst, dend = 7, 6 + len(levels)
+    for i, level in enumerate(levels):
+        r = dfirst + i
+        put(dly, r, 1, level, PCT, bold=True)
+        put(dly, r, 2, f"=IFERROR(N({dlook('cases', f'$A{r}', WAIT_MONTHS[0])}),0)", "0")
+        put(dly, r, 3, "=" + dlook("now_mean", f"$A{r}", WAIT_MONTHS[0]), PCT).alignment = Alignment(horizontal="right")
+        for j, delay in enumerate(WAIT_MONTHS):
+            f = dlook(dviews[-1][1], f"$A{r}", delay)
+            for label, field in reversed(dviews[:-1]):
+                f = f'IF($B$4="{label}",{dlook(field, f"$A{r}", delay)},{f})'
+            put(dly, r, 4 + j, "=" + f, PCT).alignment = Alignment(horizontal="right")
+    darea = f"D{dfirst}:{get_column_letter(3 + len(WAIT_MONTHS))}{dend}"
+    d0 = f"D{dfirst}"
+
+    def drule(formula, fill=None, **font):
+        kw = dict(formula=[formula], stopIfTrue=True)
+        if fill:
+            kw["fill"] = PatternFill("solid", start_color=fill, end_color=fill)
+        if font:
+            kw["font"] = Font(**font)
+        dly.conditional_formatting.add(darea, FormulaRule(**kw))
+
+    drule(f"$B{dfirst}<{MIN_COLOR_CASES}", color="808080", italic=True)
+    val = f'ISNUMBER({d0}),OR($B$4="Average value",$B$4="Median value")'
+    shr = f'ISNUMBER({d0}),$B$4="Share delaying won"'
+    for cond, fill in ((f"{val},{d0}>=0.15", "63BE7B"), (f"{val},{d0}>0", "C6EFCE"),
+                       (f"{val},{d0}<=-0.15", "F8696B"), (f"{val},{d0}<0", "FFC7CE"),
+                       (f"{shr},{d0}>=0.65", "63BE7B"), (f"{shr},{d0}>0.5", "C6EFCE"),
+                       (f"{shr},{d0}<=0.35", "F8696B"), (f"{shr},{d0}<0.5", "FFC7CE")):
+        drule(f"AND({cond})", fill)
+    if reached:
+        r = dfirst + levels.index(max(reached))
+        for c in (1, 2):
+            dly.cell(r, c).fill = PatternFill("solid", fgColor="FFD966")
+    for k, text in enumerate([
+            "Value of delaying = return if you buy after the delay minus return if you buy at the signal, "
+            "same end date. Green = delaying did better, red = buying at the signal did better.",
+            "Share delaying won: green above 50%, red below. Worst case = the lowest value of delaying in any case. "
+            "No colour on Worst case.",
+            f"Grey italic = fewer than {MIN_COLOR_CASES} cases. n/a = no cases, or the delay is longer than the result period.",
+            "Buy now: mean = average return from buying at the signal. Gold label = deepest level already signalled."],
+            dend + 2):
+        put(dly, k, 1, text, italic=True)
+    dly.freeze_panes = "D7"
+    widths(dly, 30, 12, 3 + len(WAIT_MONTHS))
+
     # ---- Path ----
     measures = [("Value of waiting (average)", "diff_mean", PCT), ("Share waiting won", "win", PCT),
                 ("Drop arrived", "arrived", PCT), ("Fell by that much before rising", "fall_first", PCT),
@@ -629,8 +726,8 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         ("Cash", f"Earns {CASH_RATE:.0%} a year while waiting (assumed)."),
         ("Evidence", f"Fewer than {MIN_CASES} cases is flagged. Many combinations are tested, so some look good by chance."),
         ("Limits", "Full price history, daily closes only, no costs or taxes. Past results are not forecasts."),
-        ("Suggested order", "Summary, then Drawdowns, Map, Path, Levels, Robustness and Episodes."),
-        ("Data and Stats tabs", "Data: one row per case. Stats: summary numbers the result tabs look up. Re-run the script to update them.")]
+        ("Suggested order", "Summary, then Drawdowns, Map, Delay, Path, Levels, Robustness and Episodes."),
+        ("Data, Stats and DelayStats tabs", "Data: one row per case. Stats and DelayStats: summary numbers the result tabs look up. Re-run the script to update them.")]
     for r, (a, b) in enumerate(items + list(info), 3):
         put(guide, r, 1, a, bold=True)
         put(guide, r, 2, b).alignment = Alignment(wrap_text=True, vertical="top")
