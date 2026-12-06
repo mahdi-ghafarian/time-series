@@ -39,7 +39,7 @@ HEADLINE_WAIT_MONTHS, HEADLINE_RESULT_MONTHS = 3, 12
 CASH_RATE = 0.0
 # fewer cases than this is flagged                             
 MIN_CASES = 10
-# Map tab: rows with fewer cases than this get no colour
+# Map tab: numbers with fewer cases than this get no colour
 MIN_COLOR_CASES = 5
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
