@@ -445,30 +445,46 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         found = f"INDEX(DelayStats!${letter}$2:${letter}${nd},MATCH({key},DelayStats!$A$2:$A${nd},0))"
         return f'IFERROR(IF(ISBLANK({found}),"n/a",{found}),"n/a")'
 
-    # Verdict line on Summary: best delay at the selected level (helper cells sit to the right of DelayStats)
-    hc = len(dcols) + 2
-    HL = [get_column_letter(hc + k) for k in range(3)]
-    for c, t in zip(HL, ("delay_months", "median", "share_won")):
-        put(dstats, 1, hc + HL.index(c), t, bold=True)
-    for i, d in enumerate(WAIT_MONTHS, 2):
-        put(dstats, i, hc, d, "0")
-        put(dstats, i, hc + 1, "=" + dlook("diff_median", LEVEL, f"${HL[0]}{i}"), PCT)
-        put(dstats, i, hc + 2, "=" + dlook("win", LEVEL, f"${HL[0]}{i}"), PCT)
-    last = len(WAIT_MONTHS) + 1
-    med = f"DelayStats!${HL[1]}$2:${HL[1]}${last}"
-    pos = f"MATCH(MAX({med}),{med},0)"
-    best_d = f"INDEX(DelayStats!${HL[0]}$2:${HL[0]}${last},{pos})"
-    best_m = f"MAX({med})"
-    best_w = f"INDEX(DelayStats!${HL[2]}$2:${HL[2]}${last},{pos})"
-    detail = f'{best_d}&"M: median "&TEXT({best_m},"+0.0%;-0.0%")&", waiting won "&TEXT({best_w},"0%")'
+    # Verdict line on Summary: scans every delay and every further drop x wait for the selected level.
+    # The Scan sheet holds one row per option; each row looks up Stats / DelayStats live.
+    scan = wb.create_sheet("Scan")
+    head(scan, 1, ["Option", "Further drop", "Wait (months)", "Cases", "Median value", "Share waiting won",
+                   "Drop arrived", "Score"])
+    options = [(f"Buy {w}M after the signal", None, w) for w in WAIT_MONTHS]
+    options += [(f"Wait up to {w}M for a further {d:.0%} drop", d, w) for d in FURTHER_DROPS for w in WAIT_MONTHS]
+    for r, (label, d, w) in enumerate(options, 2):
+        put(scan, r, 1, label)
+        if d is None:
+            put(scan, r, 2, "none")
+            put(scan, r, 4, "=IFERROR(N(" + dlook("cases", LEVEL, w) + "),0)", "0")
+            put(scan, r, 5, "=" + dlook("diff_median", LEVEL, w), PCT)
+            put(scan, r, 6, "=" + dlook("win", LEVEL, w), PCT)
+            put(scan, r, 7, "n/a")
+        else:
+            put(scan, r, 2, d, PCT)
+            put(scan, r, 4, "=" + cases(wait=w, drop=d), "0")
+            put(scan, r, 5, "=" + look("diff_median", wait=w, drop=d), PCT)
+            put(scan, r, 6, "=" + look("win", wait=w, drop=d), PCT)
+            put(scan, r, 7, "=" + look("arrived", wait=w, drop=d), PCT)
+        put(scan, r, 3, w, "0")
+        # eligible: median above 0 and waiting won more than half; options with enough cases rank first
+        put(scan, r, 8, f'=IF(AND(ISNUMBER(E{r}),ISNUMBER(F{r})),IF(AND(E{r}>0,F{r}>0.5),'
+                        f'E{r}+IF(D{r}>={MIN_CASES},10,0),""),"")', "0.000")
+    sc_end = len(options) + 1
+    widths(scan, 40, 14, 8)
+    rng = lambda c: f"Scan!${c}$2:${c}${sc_end}"
+    pos = f"MATCH(MAX({rng('H')}),{rng('H')},0)"
+    pick = lambda c: f"INDEX({rng(c)},{pos})"
     put(summary, 3, 1,
-        f'=IF(COUNT({med})=0,"Verdict: no completed cases for this level and result period.",'
-        f'IF(AND({best_m}>0,N({best_w})>0.5),"Verdict: waiting has helped. Best delay "&{detail}&". Next: look for a drop target on Path.",'
-        f'"Verdict: no delay has clearly helped (best "&{detail}&"). Buying now has been as good or better.")'
-        f'&IF(B18<{MIN_CASES}," FEW CASES: weak evidence.",""))', bold=True, color="1F3864")
+        f'=IF(COUNT({rng("E")})=0,"Verdict: no completed cases for this level and result period.",'
+        f'IF(COUNT({rng("H")})=0,"Verdict: none of the "&COUNT({rng("E")})&" options tested (delays, and further drops by waits) has clearly helped. Buying now has been as good or better.",'
+        f'"Verdict: "&{pick("A")}&" (median "&TEXT({pick("E")},"+0.0%;-0.0%")&", waiting won "&TEXT({pick("F")},"0%")'
+        f'&IF(ISNUMBER({pick("G")}),", drop arrived "&TEXT({pick("G")},"0%"),"")&", "&{pick("D")}&" cases). '
+        f'Best of "&COUNT({rng("E")})&" options tested; check Path and Delay for neighbours."'
+        f'&IF({pick("D")}<{MIN_CASES}," FEW CASES: weak evidence.","")))', bold=True, color="1F3864")
     summary.merge_cells("A3:G3")
     summary["A3"].alignment = Alignment(wrap_text=True, vertical="top")
-    summary.row_dimensions[3].height = 34
+    summary.row_dimensions[3].height = 48
 
     dviews = [("Average value", "diff_mean"), ("Median value", "diff_median"),
               ("Share delaying won", "win"), ("Worst case", "worst")]
@@ -723,7 +739,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
          "5 Check Drop arrived and Value when drop missed. 6 Decide: buy now, wait, or half and half. "
          "7 Fix the drop and wait from the middle of the green block and buy anyway when the wait ends."),
         ("Suggested order", "Summary, then Drawdowns, Path, Delay, Levels, Robustness and Episodes."),
-        ("Data, Stats and DelayStats tabs", "Data: one row per case. Stats and DelayStats: summary numbers the result tabs look up. Re-run the script to update them.")]
+        ("Data, Stats, DelayStats and Scan tabs", "Data: one row per case. Stats and DelayStats: summary numbers the result tabs look up. Scan: every delay and drop-by-wait option behind the Summary verdict. Re-run the script to update them.")]
     for r, (a, b) in enumerate(items + list(info), 3):
         put(guide, r, 1, a, bold=True)
         put(guide, r, 2, b).alignment = Alignment(wrap_text=True, vertical="top")

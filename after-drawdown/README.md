@@ -56,7 +56,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 
 | Tab | Question | Content | Selections used |
 |---|---|---|---|
-| Summary | Where are we, and how do the choices compare? | Verdict line (best delay at the selected level), today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
+| Summary | Where are we, and how do the choices compare? | Verdict line (best option from a scan of all delays and drops), today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
 | Drawdowns | How far did the market fall, and how long did it take? | The current drawdown compared with past falls; for each level: frequency, final depth, further fall after the signal, days to bottom and recovery; and how often a fall went on to deeper levels. Outcomes use recovered episodes only; open ones are counted separately | None |
 | Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting average and median, share won, drop arrived, fall or rise first, neither, value when the drop missed, old high regained), colour coded; days until the drop arrived below | Drawdown level, result period |
 | Delay | Does simply buying later help, whatever the price? | Drawdown levels by delay (`WAIT_MONTHS`), with a **Show** drop-down: average value, median value, share delaying won, worst case. Value of delaying = return buying after the delay minus return buying at the signal | Result period |
@@ -65,13 +65,13 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Episodes | Which cases are behind it? | Every fall with its dates, and its result for the selection (`-` = no completed case) | All four |
 | Guide | How to read it | Definitions, assumptions, data source and run date | |
 | Data | Source rows | One row per case and setting | |
-| Stats, DelayStats | Lookup tables | Summary numbers for every combination, read by the result tabs | |
+| Stats, DelayStats, Scan | Lookup tables | Summary numbers for every combination, read by the result tabs; Scan lists every delay and drop-by-wait option behind the Summary verdict | |
 
 **Path colours:** green means waiting did better and red means buying now did better (darker beyond 15%) in the value views; share waiting won is green above 50% and red below; the other shares use darker blue for more often. A grey cell means the drop was never reached in any case within the wait. Few cases are not greyed out; check the Cases row.
 
 ## Quick decision process
 
-The line at the top of Summary (the verdict) covers steps 1 to 3 for the selected level.
+The line at the top of Summary (the verdict) scans every delay and every further drop by wait for the selected level and result period, and names the best option: a positive median value of waiting with waiting winning more than half the time. Options with at least `MIN_CASES` cases rank ahead of those with fewer. It is the best of many options tested, so some of it is chance; check that neighbouring cells on Path and Delay agree. If no option qualifies it says to buy now. The options are listed on the Scan tab.
 
 1. **Summary:** pick the drawdown level and set Result after to your real holding period. Read Cases; under 10 is weak evidence.
 2. **Delay:** compare average value, median value and share delaying won for each delay. If they are near zero or negative, buy now.
