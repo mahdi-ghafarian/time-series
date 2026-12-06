@@ -58,8 +58,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 |---|---|---|---|
 | Summary | Where are we, and how do the choices compare? | Today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
 | Drawdowns | How far did the market fall, and how long did it take? | The current drawdown compared with past falls; for each level: frequency, final depth, further fall after the signal, days to bottom and recovery; and how often a fall went on to deeper levels. Outcomes use recovered episodes only; open ones are counted separately | None |
-| Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting average and median, share won, drop arrived, fall or rise first, neither, value when the drop missed, old high regained), coloured like Map; days until the drop arrived below | Drawdown level, result period |
-| Map | Which further drops and waits favored waiting? | Further drops (rows) by longest waits (columns), with a **Show** drop-down: average value, median value, share waiting won, share drop arrived | Drawdown level, result period |
+| Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting average and median, share won, drop arrived, fall or rise first, neither, value when the drop missed, old high regained), colour coded; days until the drop arrived below | Drawdown level, result period |
 | Delay | Does simply buying later help, whatever the price? | Drawdown levels by delay (`WAIT_MONTHS`), with a **Show** drop-down: average value, median value, share delaying won, worst case. Value of delaying = return buying after the delay minus return buying at the signal | Result period |
 | Levels | What happened at each drawdown level? | Buy-now returns, MAE, MFE, value of waiting, and an any-day baseline | Further drop, wait, result period |
 | Robustness | Does it hold up? | All cases, earlier half, later half, without the 3 deepest crashes, and whether the sign matches | Further drop, wait, result period |
@@ -68,9 +67,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Data | Source rows | One row per case and setting | |
 | Stats, DelayStats | Lookup tables | Summary numbers for every combination, read by the result tabs | |
 
-**Map colours:** in the value views green means waiting did better and red means buying now did better (darker beyond 15%). Share waiting won is green above 50% and red below. Share drop arrived uses darker blue for more often. A grey cell means the drop never arrived within the wait. If the selected drawdown level has fewer than 5 cases (`MIN_COLOR_CASES`), the numbers are left uncoloured, in grey italics. The Cases row shows the number of past signals at the selected level.
-
-**Path colours:** the same scheme as Map for every measure: green and red for the value views and share waiting won, darker blue for the other shares. A grey cell means the drop was never reached in any case within the wait. Few cases are not greyed out; check the Cases row.
+**Path colours:** green means waiting did better and red means buying now did better (darker beyond 15%) in the value views; share waiting won is green above 50% and red below; the other shares use darker blue for more often. A grey cell means the drop was never reached in any case within the wait. Few cases are not greyed out; check the Cases row.
 
 ## What value of waiting means
 
@@ -105,8 +102,8 @@ Pick a case on Summary, then ask these in order:
 | Question | Where | How to read it |
 |---|---|---|
 | Is there enough evidence? | Summary: Past cases | Fewer than 10 cases is weak |
-| Did waiting pay? | Map: Average and Median value | Positive favors waiting. If the average and median disagree, a few big cases may drive the average |
-| How often did it win? | Map: Share waiting won | A positive average with a low win rate means a few big wins carry it |
+| Did waiting pay? | Path: Value of waiting (average and median) | Positive favors waiting. If the average and median disagree, a few big cases may drive the average |
+| How often did it win? | Path: Share waiting won | A positive average with a low win rate means a few big wins carry it |
 | Did the further drop come? | Path: Drop arrived, and days below | How often, and how long it took |
 | What did missing it cost? | Summary, or Path | Value of waiting when the drop did not arrive |
 | How bad could it get? | Summary: Compare | 5th percentile and worst case |
@@ -114,7 +111,7 @@ Pick a case on Summary, then ask these in order:
 
 A high chance of a further drop does not by itself mean you should wait: the gain when it comes has to outweigh the cost when it does not.
 
-Trust a result more when there are many cases, neighbouring Map cells agree and Robustness holds up. If these conflict, treat it as no clear edge. Half and half is then a compromise, not a proven winner.
+Trust a result more when there are many cases, neighbouring Path cells agree and Robustness holds up. If these conflict, treat it as no clear edge. Half and half is then a compromise, not a proven winner.
 
 ## Cautions
 
@@ -137,7 +134,7 @@ At the top of `after_drawdown.py`:
 | `HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS` | Wait and result period selected when the workbook opens |
 | `CASH_RATE` | Assumed yearly cash yield while waiting |
 | `MIN_CASES` | Fewer cases than this is flagged |
-| `MIN_COLOR_CASES` | Map numbers with fewer cases get no colour |
+| `MIN_COLOR_CASES` | Delay rows with fewer cases get no colour |
 | `CRASHES_EXCLUDED` | Deepest episodes left out on Robustness |
 
 ## Notes and limitations
@@ -146,4 +143,4 @@ Cash earns the yearly rate in `CASH_RATE` while waiting (currently 0%). Signals 
 
 ## Testing status
 
-Run on a slice of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`) and recalculated in LibreOffice. Over six selections, the checked cells on Summary, Map, Path, Levels, Robustness and Episodes matched a separate calculation from the Data tab, with no formula errors. The Data rows were identical to the previous layout's. Not tested in Microsoft Excel.
+Run on a slice of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`) and recalculated in LibreOffice. Over six selections, the checked cells on Summary, Path, Levels, Robustness and Episodes matched a separate calculation from the Data tab, with no formula errors. The Data rows were identical to the previous layout's. Not tested in Microsoft Excel.

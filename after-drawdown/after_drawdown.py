@@ -39,7 +39,7 @@ HEADLINE_WAIT_MONTHS, HEADLINE_RESULT_MONTHS = 3, 12
 CASH_RATE = 0.0
 # fewer cases than this is flagged                             
 MIN_CASES = 10
-# Map tab: numbers with fewer cases than this get no colour
+# Delay tab: rows with fewer cases than this get no colour
 MIN_COLOR_CASES = 5
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
@@ -223,8 +223,8 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     depth = {k: p[a:b].min() / p[a] - 1 for k, (a, b, _) in enumerate(eps)}
     stats = stats_table(list(depth.items()), df)
 
-    summary, map_ws, path, lev, robust, epi, guide, data, st = [
-        wb.create_sheet(n) for n in ("Summary", "Map", "Path", "Levels", "Robustness",
+    summary, path, lev, robust, epi, guide, data, st = [
+        wb.create_sheet(n) for n in ("Summary", "Path", "Levels", "Robustness",
                                      "Episodes", "Guide", "Data", "Stats")]
 
     def put(sh, r, c, v, fmt=None, bold=False, color="000000", italic=False, size=10):
@@ -430,69 +430,8 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     dd.freeze_panes = "B4"
     widths(dd, 40, 14, width)
 
-    # ---- Map ----
-    views = ["Average value", "Median value", "Share waiting won", "Share drop arrived"]
-    n = len(WAIT_MONTHS) + 1
-    last = get_column_letter(n)
-    put(map_ws, 1, 1, "Map: further drop by longest wait", bold=True, size=14)
-    selection(map_ws, "level", "result")
-    put(map_ws, 4, 1, "Show", bold=True)
-    selector(map_ws, "B4", views[0], views, None)
-    map_ws.merge_cells("B4:C4")
-    head(map_ws, 6, ["Further drop \\ longest wait"] + list(WAIT_MONTHS), '0"M"')
-    put(map_ws, 7, 1, "Cases", bold=True)
-    for j, wait in enumerate(WAIT_MONTHS):
-        put(map_ws, 7, 2 + j, "=" + cases(wait=f"{get_column_letter(2 + j)}$6", drop=repr(float(FURTHER_DROPS[0]))),
-            "0", bold=True)
-    first, end = 8, 7 + len(FURTHER_DROPS)
-    helper = end + 12          # hidden block: how many cases saw the drop arrive
-    fields = ("diff_mean", "diff_median", "win", "arrived")
-    for i, drop in enumerate(FURTHER_DROPS):
-        r = first + i
-        put(map_ws, r, 1, drop, PCT, bold=True)
-        for j, wait in enumerate(WAIT_MONTHS):
-            c = 2 + j
-            kw = dict(drop=f"$A{r}", wait=f"{get_column_letter(c)}$6")
-            f = look(fields[3], **kw)
-            for view, field in reversed(list(zip(views[:3], fields[:3]))):
-                f = f'IF($B$4="{view}",{look(field, **kw)},{f})'
-            put(map_ws, r, c, "=" + f, PCT)
-            put(map_ws, helper + i, c, "=" + look("arrived_n", **kw), "0")
-        map_ws.row_dimensions[helper + i].hidden = True
-    area = f"B{first}:{last}{end}"
-    c0 = f"B{first}"
-
-    def rule(ref, formula, fill=None, **font):
-        kw = dict(formula=[formula], stopIfTrue=True)
-        if fill:
-            kw["fill"] = PatternFill("solid", start_color=fill, end_color=fill)
-        if font:
-            kw["font"] = Font(**font)
-        map_ws.conditional_formatting.add(ref, FormulaRule(**kw))
-
-    rule(area, f'AND(B$7>0,N(B{helper})=0)', "D9D9D9", color="7F7F7F")
-    rule(area, f"B$7<{MIN_COLOR_CASES}", color="808080", italic=True)
-    value = f'ISNUMBER({c0}),LEFT($B$4,5)<>"Share"'
-    won = f'ISNUMBER({c0}),$B$4="Share waiting won"'
-    came = f'ISNUMBER({c0}),$B$4="Share drop arrived"'
-    for cond, fill in ((f"{value},{c0}>=0.15", "63BE7B"), (f"{value},{c0}>0", "C6EFCE"),
-                       (f"{value},{c0}<=-0.15", "F8696B"), (f"{value},{c0}<0", "FFC7CE"),
-                       (f"{won},{c0}>=0.65", "63BE7B"), (f"{won},{c0}>0.5", "C6EFCE"),
-                       (f"{won},{c0}<=0.35", "F8696B"), (f"{won},{c0}<0.5", "FFC7CE"),
-                       (f"{came},{c0}>=0.66", "5B9BD5"), (f"{came},{c0}>=0.33", "BDD7EE")):
-        rule(area, f"AND({cond})", fill)
-    for k, text in enumerate([
-            "Value views: green = waiting did better, red = buying now did better (darker beyond 15%).",
-            "Share waiting won: green above 50%, red below. Share drop arrived: darker blue = more often.",
-            f"Grey cell = the drop never arrived within the wait. Plain grey italic = fewer than {MIN_COLOR_CASES} cases.",
-            "Cases = past signals at the selected drawdown level; 0 means the wait is longer than the result period."],
-            end + 2):
-        put(map_ws, k, 1, text, italic=True)
-    map_ws.freeze_panes = "B8"
-    widths(map_ws, 30, 12, n)
-
     # ---- Delay (buy a fixed time after the signal, whatever the price) ----
-    dly = wb.create_sheet("Delay", wb.sheetnames.index("Map") + 1)
+    dly = wb.create_sheet("Delay", wb.sheetnames.index("Path") + 1)
     dstats = wb.create_sheet("DelayStats")
     dtab = delay_table(dates, p, eps, levels)
     dcols = list(dtab.columns)
@@ -758,7 +697,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         ("Cash", f"Earns {CASH_RATE:.0%} a year while waiting (assumed)."),
         ("Evidence", f"Fewer than {MIN_CASES} cases is flagged. Many combinations are tested, so some look good by chance."),
         ("Limits", "Full price history, daily closes only, no costs or taxes. Past results are not forecasts."),
-        ("Suggested order", "Summary, then Drawdowns, Path, Map, Delay, Levels, Robustness and Episodes."),
+        ("Suggested order", "Summary, then Drawdowns, Path, Delay, Levels, Robustness and Episodes."),
         ("Data, Stats and DelayStats tabs", "Data: one row per case. Stats and DelayStats: summary numbers the result tabs look up. Re-run the script to update them.")]
     for r, (a, b) in enumerate(items + list(info), 3):
         put(guide, r, 1, a, bold=True)
