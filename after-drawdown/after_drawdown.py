@@ -24,13 +24,13 @@ from prices import load_prices
 # ---------------- SETTINGS (edit these) ----------------
 TICKER = "BTC-USD"                        
 # fall from the all-time high that triggers a signal
- # 5% to 75% in 5% steps
+ # 5% to 95% in 5% steps
 DRAWDOWN_LEVELS = (np.arange(5, 100, 5) / 100).tolist()  
 # further fall from the signal close (also the rebound size)
 # 5% to 75% in 5% steps
 FURTHER_DROPS = (np.arange(5, 80, 5) / 100).tolist()   
 # longest wait, in months; then buy anyway 
-WAIT_MONTHS = [1, 3, 6, 12, 18, 24] 
+WAIT_MONTHS = [1, 3, 6, 12] 
 # results measured this many months after the signal              
 RESULT_MONTHS = [12, 24, 36, 60]
 # wait and result period selected when the workbook opens (must be in the lists above)
