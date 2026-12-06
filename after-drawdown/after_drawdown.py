@@ -39,8 +39,6 @@ HEADLINE_WAIT_MONTHS, HEADLINE_RESULT_MONTHS = 3, 12
 CASH_RATE = 0.0
 # fewer cases than this is flagged                             
 MIN_CASES = 10
-# Drawdowns tab: numbers with fewer cases than this get no colour
-MIN_COLOR_CASES = 5
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
 # -------------------------------------------------------
@@ -408,10 +406,9 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
             if deeper <= level:
                 continue
             v = float(np.mean([x <= -deeper + 1e-12 for x in base])) if base else "n/a"
-            weak = len(base) < MIN_COLOR_CASES
-            cell = put(dd, r, c, v, PCT, color="808080" if weak else "000000", italic=weak)
+            cell = put(dd, r, c, v, PCT)
             cell.alignment = Alignment(horizontal="right")
-            if base and not weak and v >= 0.33:
+            if base and v >= 0.33:
                 shade = "5B9BD5" if v >= 0.66 else "BDD7EE"
                 cell.fill = PatternFill("solid", fgColor=shade)
     reached_now = [x for x in levels if deepest <= -x + 1e-12]
