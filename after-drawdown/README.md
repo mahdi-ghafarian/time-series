@@ -146,7 +146,7 @@ At the top of `after_drawdown.py`:
 | `HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS` | Wait and result period selected when the workbook opens |
 | `CASH_RATE` | Assumed yearly cash yield while waiting |
 | `MIN_CASES` | Fewer cases than this is flagged |
-| `MIN_COLOR_CASES` | Delay rows with fewer cases get no colour |
+| `MIN_COLOR_CASES` | Drawdowns tab numbers with fewer cases are shown in grey italics |
 | `CRASHES_EXCLUDED` | Deepest episodes left out on Robustness |
 
 ## Notes and limitations

@@ -39,7 +39,7 @@ HEADLINE_WAIT_MONTHS, HEADLINE_RESULT_MONTHS = 3, 12
 CASH_RATE = 0.0
 # fewer cases than this is flagged                             
 MIN_CASES = 10
-# Delay tab: rows with fewer cases than this get no colour
+# Drawdowns tab: numbers with fewer cases than this get no colour
 MIN_COLOR_CASES = 5
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
@@ -503,7 +503,6 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
             kw["font"] = Font(**font)
         dly.conditional_formatting.add(darea, FormulaRule(**kw))
 
-    drule(f"$B{dfirst}<{MIN_COLOR_CASES}", color="808080", italic=True)
     val = f'ISNUMBER({d0}),OR($B$4="Average value",$B$4="Median value")'
     shr = f'ISNUMBER({d0}),$B$4="Share delaying won"'
     for cond, fill in ((f"{val},{d0}>=0.15", "63BE7B"), (f"{val},{d0}>0", "C6EFCE"),
@@ -520,7 +519,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
             "same end date. Green = delaying did better, red = buying at the signal did better.",
             "Share delaying won: green above 50%, red below. Worst case = the lowest value of delaying in any case. "
             "No colour on Worst case.",
-            f"Grey italic = fewer than {MIN_COLOR_CASES} cases. n/a = no cases, or the delay is longer than the result period.",
+            f"Few cases are coloured too, so check the Cases column (under {MIN_CASES} is weak evidence). n/a = no cases, or the delay is longer than the result period.",
             "Buy now: mean = average return from buying at the signal. Gold label = deepest level already signalled."],
             dend + 2):
         put(dly, k, 1, text, italic=True)
