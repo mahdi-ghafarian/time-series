@@ -436,32 +436,35 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
 
     # ---- Map ----
     views = ["Average value", "Median value", "Share waiting won", "Share drop arrived"]
-    n = len(FURTHER_DROPS) + 2
+    n = len(WAIT_MONTHS) + 1
     last = get_column_letter(n)
-    put(map_ws, 1, 1, "Map: drawdown level by further drop", bold=True, size=14)
-    selection(map_ws, "wait", "result")
+    put(map_ws, 1, 1, "Map: further drop by longest wait", bold=True, size=14)
+    selection(map_ws, "level", "result")
     put(map_ws, 4, 1, "Show", bold=True)
     selector(map_ws, "B4", views[0], views, None)
     map_ws.merge_cells("B4:C4")
-    head(map_ws, 6, ["Drawdown level \\ further drop", "Cases"] + list(FURTHER_DROPS), PCT)
-    first, end = 7, 6 + len(levels)
+    head(map_ws, 6, ["Further drop \\ longest wait"] + list(WAIT_MONTHS), '0"M"')
+    put(map_ws, 7, 1, "Cases", bold=True)
+    for j, wait in enumerate(WAIT_MONTHS):
+        put(map_ws, 7, 2 + j, "=" + cases(wait=f"{get_column_letter(2 + j)}$6", drop=repr(float(FURTHER_DROPS[0]))),
+            "0", bold=True)
+    first, end = 8, 7 + len(FURTHER_DROPS)
     helper = end + 12          # hidden block: how many cases saw the drop arrive
     fields = ("diff_mean", "diff_median", "win", "arrived")
-    for i, level in enumerate(levels):
+    for i, drop in enumerate(FURTHER_DROPS):
         r = first + i
-        put(map_ws, r, 1, level, PCT, bold=True)
-        put(map_ws, r, 2, "=" + cases(level=f"$A{r}", drop=repr(float(FURTHER_DROPS[0]))), "0")
-        for j, drop in enumerate(FURTHER_DROPS):
-            c = 3 + j
-            kw = dict(level=f"$A{r}", drop=f"{get_column_letter(c)}$6")
+        put(map_ws, r, 1, drop, PCT, bold=True)
+        for j, wait in enumerate(WAIT_MONTHS):
+            c = 2 + j
+            kw = dict(drop=f"$A{r}", wait=f"{get_column_letter(c)}$6")
             f = look(fields[3], **kw)
             for view, field in reversed(list(zip(views[:3], fields[:3]))):
                 f = f'IF($B$4="{view}",{look(field, **kw)},{f})'
             put(map_ws, r, c, "=" + f, PCT)
             put(map_ws, helper + i, c, "=" + look("arrived_n", **kw), "0")
         map_ws.row_dimensions[helper + i].hidden = True
-    area = f"C{first}:{last}{end}"
-    c0 = f"C{first}"
+    area = f"B{first}:{last}{end}"
+    c0 = f"B{first}"
 
     def rule(ref, formula, fill=None, **font):
         kw = dict(formula=[formula], stopIfTrue=True)
@@ -471,8 +474,8 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
             kw["font"] = Font(**font)
         map_ws.conditional_formatting.add(ref, FormulaRule(**kw))
 
-    rule(area, f'AND($B{first}>0,N(C{helper})=0)', "D9D9D9", color="7F7F7F")
-    rule(area, f"$B{first}<{MIN_COLOR_CASES}", color="808080", italic=True)
+    rule(area, f'AND(B$7>0,N(B{helper})=0)', "D9D9D9", color="7F7F7F")
+    rule(area, f"B$7<{MIN_COLOR_CASES}", color="808080", italic=True)
     value = f'ISNUMBER({c0}),LEFT($B$4,5)<>"Share"'
     won = f'ISNUMBER({c0}),$B$4="Share waiting won"'
     came = f'ISNUMBER({c0}),$B$4="Share drop arrived"'
@@ -482,19 +485,15 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
                        (f"{won},{c0}<=0.35", "F8696B"), (f"{won},{c0}<0.5", "FFC7CE"),
                        (f"{came},{c0}>=0.66", "5B9BD5"), (f"{came},{c0}>=0.33", "BDD7EE")):
         rule(area, f"AND({cond})", fill)
-    # mark the deepest level already signalled in the current drawdown
-    if reached:
-        r = first + levels.index(max(reached))
-        for c in (1, 2):
-            map_ws.cell(r, c).fill = PatternFill("solid", fgColor="FFD966")
     for k, text in enumerate([
             "Value views: green = waiting did better, red = buying now did better (darker beyond 15%).",
             "Share waiting won: green above 50%, red below. Share drop arrived: darker blue = more often.",
             f"Grey cell = the drop never arrived within the wait. Plain grey italic = fewer than {MIN_COLOR_CASES} cases.",
-            "Gold row label = deepest level already signalled in the current drawdown."], end + 2):
+            "Cases = past signals at the selected drawdown level; 0 means the wait is longer than the result period."],
+            end + 2):
         put(map_ws, k, 1, text, italic=True)
-    map_ws.freeze_panes = "C7"
-    widths(map_ws, 30, 10, n)
+    map_ws.freeze_panes = "B8"
+    widths(map_ws, 30, 12, n)
 
     # ---- Delay (buy a fixed time after the signal, whatever the price) ----
     dly = wb.create_sheet("Delay", wb.sheetnames.index("Map") + 1)

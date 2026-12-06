@@ -59,7 +59,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Summary | Where are we, and how do the choices compare? | Today, selectors, case count and warning, four entry rules, what happened while waiting | All four |
 | Decision | Should I wait for a further drop, or buy now? | A one-sentence summary of how many settings (further drops up to 20%, every wait) favoured waiting, buying now, or were mixed or too thin; the setting-by-setting grid and numbers behind it; and the delay-only result. A setting favours waiting only if its average, median and share of wins all agree and it has at least 10 cases. A verdict needs 75% of scored settings to agree | Drawdown level, result period |
 | Drawdowns | How far did the market fall, and how long did it take? | The current drawdown compared with past falls; for each level: frequency, final depth, further fall after the signal, days to bottom and recovery; and how often a fall went on to deeper levels. Outcomes use recovered episodes only; open ones are counted separately | None |
-| Map | Which drawdown levels and further drops favored waiting? | Drawdown levels by further drops, with a **Show** drop-down: average value, median value, share waiting won, share drop arrived | Wait, result period |
+| Map | Which further drops and waits favored waiting? | Further drops (rows) by longest waits (columns), with a **Show** drop-down: average value, median value, share waiting won, share drop arrived | Drawdown level, result period |
 | Delay | Does simply buying later help, whatever the price? | Drawdown levels by delay (`WAIT_MONTHS`), with a **Show** drop-down: average value, median value, share delaying won, worst case. Value of delaying = return buying after the delay minus return buying at the signal | Result period |
 | Path | What happened while waiting? | Further drops by waits, with a **Show** drop-down (value of waiting, share won, drop arrived, fall or rise first, neither, cost of missing, old high regained); days until the drop arrived below | Drawdown level, result period |
 | Levels | What happened at each drawdown level? | Buy-now returns, MAE, MFE, value of waiting, and an any-day baseline | Further drop, wait, result period |
@@ -69,7 +69,7 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Data | Source rows | One row per case and setting | |
 | Stats, DelayStats | Lookup tables | Summary numbers for every combination, read by the result tabs | |
 
-**Map colours:** in the value views green means waiting did better and red means buying now did better (darker beyond 15%). Share waiting won is green above 50% and red below. Share drop arrived uses darker blue for more often. A grey cell means the drop never arrived within the wait. Rows with fewer than 5 cases (`MIN_COLOR_CASES`) are otherwise left uncoloured, in grey italics. A gold row label marks the deepest level already signalled in the current drawdown.
+**Map colours:** in the value views green means waiting did better and red means buying now did better (darker beyond 15%). Share waiting won is green above 50% and red below. Share drop arrived uses darker blue for more often. A grey cell means the drop never arrived within the wait. If the selected drawdown level has fewer than 5 cases (`MIN_COLOR_CASES`), the numbers are left uncoloured, in grey italics. The Cases row shows the number of past signals at the selected level.
 
 ## What value of waiting means
 
@@ -136,7 +136,7 @@ At the top of `after_drawdown.py`:
 | `HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS` | Wait and result period selected when the workbook opens |
 | `CASH_RATE` | Assumed yearly cash yield while waiting |
 | `MIN_CASES` | Fewer cases than this is flagged |
-| `MIN_COLOR_CASES` | Map rows with fewer cases get no colour |
+| `MIN_COLOR_CASES` | Map numbers with fewer cases get no colour |
 | `DECISION_MAX_DROP` | Largest further drop scored on Decision |
 | `DECISION_AGREE` | Share of scored settings that must agree for a verdict |
 | `CRASHES_EXCLUDED` | Deepest episodes left out on Robustness |
