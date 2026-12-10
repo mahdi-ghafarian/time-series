@@ -43,7 +43,7 @@ MIN_CASES = 10
 CRASHES_EXCLUDED = 3                               
 # "percent": levels and further drops are % falls. "sigma": they are multiples of the asset's yearly
 # volatility (standard deviation of daily log returns over all data up to each day, scaled to a year).
-LEVEL_UNIT = "percent"
+LEVEL_UNIT = "sigma"
 # used when LEVEL_UNIT = "sigma": 0.25 to 3 in steps of 0.25
 DRAWDOWN_LEVELS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
 FURTHER_DROPS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
@@ -877,7 +877,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--ticker", default=TICKER)
     ap.add_argument("--csv", help="use a local price file instead of downloading")
-    ap.add_argument("--unit", choices=("percent", "sigma"), help="levels in % falls or in yearly sigmas "
+    ap.add_argument("--unit", choices=("percent", "sigma"), help="levels in %% falls or in yearly sigmas "
                     "(default: LEVEL_UNIT at the top)")
     ap.add_argument("--out", help="output .xlsx name (saved in results/) or a path with folders")
     a = ap.parse_args()
