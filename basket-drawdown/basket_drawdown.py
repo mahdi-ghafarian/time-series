@@ -58,7 +58,7 @@ SEED = 1
 VOL_WINDOW_YEARS = 1.0
 # "signal": the ruler is the volatility on the day of the test. "peak": the volatility on the day of the
 # all-time high, so a crash cannot stretch its own ruler (needs a year of data before that peak).
-SIGMA_AT = "signal"
+SIGMA_AT = "peak"
 # -------------------------------------------------------
 
 MIN_HISTORY = 252       # no signals until this many daily returns exist

@@ -41,16 +41,17 @@ CASH_RATE = 0.0
 MIN_CASES = 10
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
+
 # "percent": levels and further drops are % falls. "sigma": they are multiples of the asset's yearly
 # volatility (standard deviation of daily log returns, scaled to a year).
-LEVEL_UNIT = "sigma"
+LEVEL_UNIT = "percent"
 # Yearly volatility is measured over this many years of daily returns (1.0 = one year, so about 252
 # stock days or 365 BTC days). 0 = all data up to each day. Tested on the S&P 500: windows from 6 months
 # to 2 years predict next year's volatility about equally well; much shorter is noisy, much longer lags.
 VOL_WINDOW_YEARS = 1.0
 # "signal": the ruler is the volatility on the day of the test. "peak": the volatility on the day of the
 # all-time high, so a crash cannot stretch its own ruler (needs a year of data before that peak).
-SIGMA_AT = "signal"
+SIGMA_AT = "peak"
 # used when LEVEL_UNIT = "sigma": 0.25 to 3 in steps of 0.25
 DRAWDOWN_LEVELS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
 FURTHER_DROPS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
