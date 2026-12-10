@@ -22,7 +22,7 @@ from openpyxl.worksheet.formula import ArrayFormula
 from prices import load_prices
 
 # ---------------- SETTINGS (edit these) ----------------
-TICKER = "QQQ"                        
+TICKER = "BTC-USD"                        
 # fall from the all-time high that triggers a signal
  # 5% to 95% in 5% steps
 DRAWDOWN_LEVELS = (np.arange(5, 100, 5) / 100).tolist()  
