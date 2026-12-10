@@ -42,8 +42,15 @@ MIN_CASES = 10
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
 # "percent": levels and further drops are % falls. "sigma": they are multiples of the asset's yearly
-# volatility (standard deviation of daily log returns over all data up to each day, scaled to a year).
+# volatility (standard deviation of daily log returns, scaled to a year).
 LEVEL_UNIT = "sigma"
+# Yearly volatility is measured over this many years of daily returns (1.0 = one year, so about 252
+# stock days or 365 BTC days). 0 = all data up to each day. Tested on the S&P 500: windows from 6 months
+# to 2 years predict next year's volatility about equally well; much shorter is noisy, much longer lags.
+VOL_WINDOW_YEARS = 1.0
+# "signal": the ruler is the volatility on the day of the test. "peak": the volatility on the day of the
+# all-time high, so a crash cannot stretch its own ruler (needs a year of data before that peak).
+SIGMA_AT = "signal"
 # used when LEVEL_UNIT = "sigma": 0.25 to 3 in steps of 0.25
 DRAWDOWN_LEVELS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
 FURTHER_DROPS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
@@ -61,16 +68,25 @@ def configure(dates, p):
     global UNIT, SIG, LV, FURTHER_DROPS
     if LEVEL_UNIT not in ("percent", "sigma"):
         raise SystemExit('LEVEL_UNIT must be "percent" or "sigma".')
+    if SIGMA_AT not in ("signal", "peak") or VOL_WINDOW_YEARS < 0:
+        raise SystemExit('SIGMA_AT must be "signal" or "peak" and VOL_WINDOW_YEARS 0 or more.')
     UNIT = LEVEL_UNIT
     if UNIT == "percent":
         SIG, LV, FURTHER_DROPS = None, PCT, list(_PERCENT_DROPS)
         return
     r = np.diff(np.log(p))
     years = (dates[-1] - dates[0]).days / 365.25
-    sd = pd.Series(r).expanding().std().to_numpy() * np.sqrt(len(r) / years)
+    per_year = len(r) / years
+    if VOL_WINDOW_YEARS > 0:
+        sd = pd.Series(r).rolling(max(int(round(VOL_WINDOW_YEARS * per_year)), 20)).std().to_numpy()
+    else:
+        sd = pd.Series(r).expanding().std().to_numpy()
     SIG = np.full(len(p), np.nan)
-    SIG[1:] = sd
+    SIG[1:] = sd * np.sqrt(per_year)
     SIG[:MIN_HISTORY] = np.nan
+    if SIGMA_AT == "peak":
+        high = np.maximum.accumulate(p)
+        SIG = SIG[np.maximum.accumulate(np.where(p >= high, np.arange(len(p)), 0))]
     LV, FURTHER_DROPS = SIGMA_FMT, list(FURTHER_DROPS_SIGMA)
 
 
@@ -379,7 +395,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     if UNIT == "sigma":
         sig_now = SIG[-1]
         for r, (a, v, fmt) in enumerate([
-                ("Yearly volatility (sigma) now", float(sig_now), PCT),
+                ("Yearly volatility (sigma) used now", float(sig_now), PCT),
                 ("Drawdown now, in sigma", float(-np.log(p[-1] / p[peak]) / sig_now), SIGMA_FMT),
                 ("Deepest in this episode, in sigma", float(deepest_u), SIGMA_FMT)], 5):
             put(summary, r, 4, a)
@@ -815,12 +831,14 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         ("Signal", "First daily close at the drawdown level or more below the all-time high, once per episode."
          if UNIT == "percent" else
          "First daily close where the fall below the all-time high, ln(peak / close), is at least the level times "
-         "the yearly volatility known that day, once per episode. No signals before 252 daily returns exist."),
+         "the yearly volatility (see Sigma), once per episode. No signals before 252 daily returns exist."),
         ("Further drop", "Extra fall measured from the signal close." if UNIT == "percent" else
-         "Extra fall from the signal close: the further drop times the yearly volatility on the signal day, "
+         "Extra fall from the signal close: the further drop times the yearly volatility (see Sigma) on the signal day, "
          "as a log move (a rise of the same size is used for the rebound rule)."),
-        *([("Sigma", "Yearly volatility = standard deviation of daily log returns over all data up to that day, times the "
-            "square root of the observations per year in this data. A level of 1.0 is a fall of one yearly sigma; "
+        *([("Sigma", "Yearly volatility = standard deviation of daily log returns over the last "
+            + (f"{VOL_WINDOW_YEARS:g} year(s)" if VOL_WINDOW_YEARS > 0 else "all data so far")
+            + (" up to the day of the test" if SIGMA_AT == "signal" else " up to the day of the all-time high that started the fall")
+            + ", times the square root of the observations per year in this data. A level of 1.0 is a fall of one yearly sigma; "
             "% fall = 1 - exp(-level x sigma). Summary shows today's percent equivalent, Drawdowns shows the % fall "
             "at each past signal.")] if UNIT == "sigma" else []),
         ("Buy now", "Invest at the signal close."),

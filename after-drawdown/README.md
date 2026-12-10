@@ -74,12 +74,31 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 
 By default, levels and further drops are percentage falls. With `LEVEL_UNIT = "sigma"` (or `--unit sigma`) they are multiples of the asset's yearly volatility, so a level means about the same degree of unusual for any asset or era. The whole workbook is built on the chosen basis, and the file name ends in `_sigma`. Percent mode is unchanged.
 
-- **Sigma:** the standard deviation of daily log returns over all data up to each day (no look-ahead, no window setting), times the square root of the observations per year in the data (about 252 for stocks, 365 for BTC).
+- **Sigma:** the standard deviation of daily log returns over the last `VOL_WINDOW_YEARS` (default 1 year; 0 = all data so far) up to each day (no look-ahead), times the square root of the observations per year in the data (about 252 for stocks, 365 for BTC).
 - **Signal:** the first close where `ln(peak / close)` is at least `level x sigma` on that day, once per episode. No signals until 252 daily returns exist.
 - **Further drop:** `further drop x sigma` on the signal day, as a log move. The rebound rule uses the same size upward.
 - **Reading it:** % fall = `1 - exp(-level x sigma)`. For example, with sigma 18%, a level of 1.0 is a 16.5% fall; with sigma 65% it is 47.8%. Summary shows today's sigma and what the selected level and further drop mean in percent today. Drawdowns adds the % fall at each past signal (median, lowest, highest). Episodes adds each fall's depth in sigma.
 - **Lists:** `DRAWDOWN_LEVELS_SIGMA` and `FURTHER_DROPS_SIGMA` (0.25 to 3 in steps of 0.25) replace the percent lists in this mode.
-- **Limits:** the sigma uses all history so far, so it moves slowly and mostly removes the difference between assets; it does not adjust for calm versus volatile periods. It does not add history, so deep levels still have few cases. Early signals use a noisier sigma.
+- **Limits:** the sigma moves with a one-year window, so it follows volatility cycles with a lag; with a window of 0 (all history) it moves slowly and mostly removes the difference between assets. It does not add history, so deep levels still have few cases. Early signals have no sigma until a year of data exists.
+
+### Why a one-year window
+
+Volatility moves in cycles, so the standard deviation is taken over a trailing window (`VOL_WINDOW_YEARS`, default 1.0; 0 = all data so far). The window has to be long enough not to react to a few wild weeks and short enough to follow real shifts. It was chosen by testing, on the S&P 500 (1927 to 2025), how well each window predicted the volatility of the next 252 days, and how much the estimate jumped from month to month:
+
+| Window | Error predicting next year's volatility (lower is better) | Bias | Average monthly change in the estimate |
+|---|---|---|---|
+| 1 month | 0.44 | +0.12 | 30% |
+| 3 months | 0.39 | +0.06 | 13% |
+| 6 months | 0.37 | +0.03 | 7% |
+| **1 year** | **0.38** | **0.00** | **4%** |
+| 2 years | 0.39 | -0.05 | 2% |
+| 3 years | 0.41 | -0.07 | 2% |
+| 5 years | 0.42 | -0.12 | 1% |
+| all data so far | 0.61 | -0.41 | 0.2% |
+
+The error is the typical size of log(next year's actual volatility / estimate); a negative bias means the estimate ran too high. Below about 3 months the estimate is noisy, from 6 months to 2 years the accuracy is almost the same, and beyond 3 years it lags (all history was dominated by 1929 to 1932 and ran about 40% too high). One year sits in the flat part of the curve with no bias, matches the yearly scaling of the levels, and is easy to explain. The differences between 6 months and 2 years are smaller than the noise, so this is partly a choice for clarity. A smoothed average with a 63-day half-life scored slightly better (0.36), but was not used because it adds a concept for little gain. The test used one index, so check it again on others if the window matters to a decision.
+
+`SIGMA_AT = "peak"` measures the fall with the volatility on the day of the all-time high that started it, so a crash cannot stretch its own ruler (volatility jumps while prices fall, which makes a signal-day sigma harder to reach as the fall deepens). On the S&P 500 the 1-sigma signal was a 5.8% to 28.6% fall with the signal-day ruler and a 5.8% to 19.3% fall with the peak ruler, and there were more deep signals (at 3 sigma, 8 against 4). The default stays `"signal"` because it is the more direct reading of "unusual now"; peak mode needs a year of data before the peak, so early falls have no signal.
 
 ## Quick decision process
 
@@ -153,6 +172,7 @@ At the top of `after_drawdown.py`:
 | `TICKER` | Symbol used when `--ticker` is not given |
 | `LEVEL_UNIT` | `"percent"` (default) or `"sigma"`: the unit of levels and further drops |
 | `DRAWDOWN_LEVELS` | Falls from the all-time high that trigger a signal (percent mode) |
+| `VOL_WINDOW_YEARS`, `SIGMA_AT` | Sigma mode: years of returns for volatility (0 = all data so far); ruler measured on the `"signal"` day or the `"peak"` day |
 | `DRAWDOWN_LEVELS_SIGMA`, `FURTHER_DROPS_SIGMA` | The same lists in yearly sigmas (sigma mode) |
 | `FURTHER_DROPS` | Further falls to wait for (also the rebound size), percent mode |
 | `WAIT_MONTHS` | Longest waits |
@@ -168,4 +188,4 @@ Cash earns the yearly rate in `CASH_RATE` while waiting (currently 0%). Signals 
 
 ## Testing status
 
-Run on a slice of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`) and recalculated in LibreOffice. Over six selections, the checked cells on Summary, Path, Levels, Robustness and Episodes matched a separate calculation from the Data tab, with no formula errors. The Data rows were identical to the previous layout's. Not tested in Microsoft Excel.
+Run on a slice of the repository's S&P 500 file (`buy-high-vs-buy-low/^GSPC.csv`) and recalculated in LibreOffice. Over six selections, the checked cells on Summary, Path, Levels, Robustness and Episodes matched a separate calculation from the Data tab, with no formula errors. The Data rows were identical to the previous layout's. Not tested in Microsoft Excel. Sigma mode with a one-year window, all-history sigma and the peak ruler were each checked against a separate loop-based calculation of the signals and of value of waiting (9 checks per setting, no mismatches); percent mode gave a workbook identical to the version before sigma mode.

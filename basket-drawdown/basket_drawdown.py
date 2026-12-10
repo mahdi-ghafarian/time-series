@@ -6,7 +6,7 @@ Question 1: after the market is some multiple of its yearly volatility (sigma) b
 Question 2: is waiting for a further drop (also in sigma) better than buying at the signal?
 
 Falls are measured in units of each index's own yearly volatility (standard deviation of daily log returns
-over all data up to each day, no look-ahead), so one level means about the same thing for every index.
+over a trailing window, no look-ahead), so one level means about the same thing for every index.
 Indices fall together, so results are pooled with equal weight per index and the confidence intervals
 resample calendar years (cluster bootstrap), not single cases.
 
@@ -52,6 +52,13 @@ BOOTSTRAP = 2000
 CONFIDENCE = 0.95
 FDR = 0.10
 SEED = 1
+# Yearly volatility is measured over this many years of daily returns (1.0 = one year, so about 252
+# stock days or 365 BTC days). 0 = all data up to each day. Tested on the S&P 500: windows from 6 months
+# to 2 years predict next year's volatility about equally well; much shorter is noisy, much longer lags.
+VOL_WINDOW_YEARS = 1.0
+# "signal": the ruler is the volatility on the day of the test. "peak": the volatility on the day of the
+# all-time high, so a crash cannot stretch its own ruler (needs a year of data before that peak).
+SIGMA_AT = "signal"
 # -------------------------------------------------------
 
 MIN_HISTORY = 252       # no signals until this many daily returns exist
@@ -63,13 +70,21 @@ GREEN, RED, GREY, BLUE = "C6EFCE", "FFC7CE", "E7E6E6", "DDEBF7"
 
 # ---------------- engine ----------------
 def sigma_series(dates, p):
-    """Yearly volatility known on each day: std of daily log returns so far, times sqrt(observations per year)."""
+    """Yearly volatility known on each day: std of daily log returns over the trailing window (or all data so far),
+    times sqrt(observations per year). With SIGMA_AT = "peak" each day carries the value from its all-time-high day."""
     r = np.diff(np.log(p))
     years = (dates[-1] - dates[0]).days / 365.25
-    sd = pd.Series(r).expanding().std().to_numpy() * np.sqrt(len(r) / years)
+    per_year = len(r) / years
+    if VOL_WINDOW_YEARS > 0:
+        sd = pd.Series(r).rolling(max(int(round(VOL_WINDOW_YEARS * per_year)), 20)).std().to_numpy()
+    else:
+        sd = pd.Series(r).expanding().std().to_numpy()
     sig = np.full(len(p), np.nan)
-    sig[1:] = sd
+    sig[1:] = sd * np.sqrt(per_year)
     sig[:MIN_HISTORY] = np.nan
+    if SIGMA_AT == "peak":
+        high = np.maximum.accumulate(p)
+        sig = sig[np.maximum.accumulate(np.where(p >= high, np.arange(len(p)), 0))]
     return sig
 
 
@@ -608,8 +623,11 @@ def write_workbook(out, names, tickers, infos, buy, wait, base, sources, notes):
     # ---- Guide ----
     put(guide, 1, 1, "Guide", bold=True, size=14)
     items = [
-        ("Sigma", "Yearly volatility = standard deviation of daily log returns over all data up to that day, times "
-                  "the square root of the observations per year. No look-ahead and no window setting. A level of 1.0 "
+        ("Sigma", "Yearly volatility = standard deviation of daily log returns over the last "
+                  + (f"{VOL_WINDOW_YEARS:g} year(s)" if VOL_WINDOW_YEARS > 0 else "all data so far")
+                  + (" up to the day of the test" if SIGMA_AT == "signal" else
+                     " up to the day of the all-time high that started the fall")
+                  + ", times the square root of the observations per year. No look-ahead. A level of 1.0 "
                   "is a fall of one yearly sigma; % fall = 1 - exp(-level x sigma)."),
         ("Signal", "First daily close where ln(peak / close) is at least the level times sigma, once per fall from "
                    "an all-time high. No signals until 252 daily returns exist."),
@@ -680,6 +698,8 @@ def main():
     ap.add_argument("--csv-dir", help="folder with <symbol>.csv files (Date + 'Adj Close' or 'Close') instead of Yahoo")
     ap.add_argument("--out", help="output .xlsx name (saved in results/) or a path with folders")
     a = ap.parse_args()
+    if SIGMA_AT not in ("signal", "peak") or VOL_WINDOW_YEARS < 0:
+        raise SystemExit('SIGMA_AT must be "signal" or "peak" and VOL_WINDOW_YEARS 0 or more.')
     for lst, label in ((HEADLINE_LEVELS, LEVELS), (HEADLINE_DROPS, FURTHER_DROPS)):
         if not all(any(abs(x - y) < 1e-9 for y in label) for x in lst):
             raise SystemExit("HEADLINE_LEVELS and HEADLINE_DROPS must be in LEVELS and FURTHER_DROPS.")
