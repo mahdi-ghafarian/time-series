@@ -41,9 +41,67 @@ CASH_RATE = 0.0
 MIN_CASES = 10
 # deepest episodes left out in the robustness check                            
 CRASHES_EXCLUDED = 3                               
+# "percent": levels and further drops are % falls. "sigma": they are multiples of the asset's yearly
+# volatility (standard deviation of daily log returns over all data up to each day, scaled to a year).
+LEVEL_UNIT = "percent"
+# used when LEVEL_UNIT = "sigma": 0.25 to 3 in steps of 0.25
+DRAWDOWN_LEVELS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
+FURTHER_DROPS_SIGMA = (np.arange(1, 13) * 0.25).tolist()
 # -------------------------------------------------------
 
 PCT = '0.0%;-0.0%;0.0%'
+SIGMA_FMT = '0.00"σ"'
+MIN_HISTORY = 252      # sigma mode: no signals until this many daily returns exist
+_PERCENT_DROPS = list(FURTHER_DROPS)
+UNIT, SIG, LV = "percent", None, PCT      # set by configure()
+
+
+def configure(dates, p):
+    """Choose the unit and, for sigma, build the yearly volatility known on each day (no look-ahead)."""
+    global UNIT, SIG, LV, FURTHER_DROPS
+    if LEVEL_UNIT not in ("percent", "sigma"):
+        raise SystemExit('LEVEL_UNIT must be "percent" or "sigma".')
+    UNIT = LEVEL_UNIT
+    if UNIT == "percent":
+        SIG, LV, FURTHER_DROPS = None, PCT, list(_PERCENT_DROPS)
+        return
+    r = np.diff(np.log(p))
+    years = (dates[-1] - dates[0]).days / 365.25
+    sd = pd.Series(r).expanding().std().to_numpy() * np.sqrt(len(r) / years)
+    SIG = np.full(len(p), np.nan)
+    SIG[1:] = sd
+    SIG[:MIN_HISTORY] = np.nan
+    LV, FURTHER_DROPS = SIGMA_FMT, list(FURTHER_DROPS_SIGMA)
+
+
+def lv_text(x):
+    return f"{x:.0%}" if UNIT == "percent" else f"{x:g}σ"
+
+
+def lv_xl(ref):
+    """Excel text of a level or further-drop cell."""
+    return f'TEXT({ref},"0%")' if UNIT == "percent" else f'TEXT({ref},"0.00")&"σ"'
+
+
+def falls(p, a, b):
+    """Fall below the peak at row a for rows a..b-1, in the chosen unit (positive; sigma is NaN before history)."""
+    seg = p[a:b]
+    if UNIT == "percent":
+        return 1 - seg / p[a]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return -np.log(seg / p[a]) / SIG[a:b]
+
+
+def deepest_fall(p, a, b):
+    f = falls(p, a, b)
+    return float(np.nanmax(f)) if np.isfinite(f).any() else 0.0
+
+
+def moves(s, drop):
+    """(down, up) price multipliers for a further drop measured from the signal close at row s."""
+    if UNIT == "percent":
+        return 1 - drop, 1 + drop
+    return float(np.exp(-drop * SIG[s])), float(np.exp(drop * SIG[s]))
 
 
 def episodes(p):
@@ -65,7 +123,7 @@ def signals(p, eps, drawdown_level):
     """First close at least drawdown_level below the peak, once per episode: (episode number, row)."""
     out = []
     for k, (a, b, _) in enumerate(eps):
-        hit = np.flatnonzero(p[a:b] / p[a] - 1 <= -drawdown_level + 1e-12)
+        hit = np.flatnonzero(falls(p, a, b) >= drawdown_level - 1e-12)
         if len(hit):
             out.append((k, a + int(hit[0])))
     return out
@@ -85,8 +143,9 @@ def case(dates, p, peak, s, drop, deadline_row, end_row):
         return (1 + CASH_RATE) ** ((dates[j] - dates[s]).days / 365.25) * p[end_row] / p[j]
 
     w = p[s + 1:deadline_row + 1]
-    low = np.flatnonzero(w <= p[s] * (1 - drop) + 1e-9)
-    up = np.flatnonzero(w >= p[s] * (1 + drop) - 1e-9)
+    down_m, up_m = moves(s, drop)
+    low = np.flatnonzero(w <= p[s] * down_m + 1e-9)
+    up = np.flatnonzero(w >= p[s] * up_m - 1e-9)
     back = np.flatnonzero(w >= p[peak])
     jl = s + 1 + int(low[0]) if len(low) else None
     first = "Neither"
@@ -94,7 +153,7 @@ def case(dates, p, peak, s, drop, deadline_row, end_row):
         first = "Fall"
     elif len(up):
         first = "Rise"
-    reb = np.flatnonzero(w >= np.minimum.accumulate(p[s:deadline_row + 1])[1:] * (1 + drop) - 1e-9)
+    reb = np.flatnonzero(w >= np.minimum.accumulate(p[s:deadline_row + 1])[1:] * up_m - 1e-9)
     now = wealth(s) - 1
     wait = wealth(jl if jl is not None else deadline_row) - 1
     rebound = wealth(s + 1 + int(reb[0]) if len(reb) else deadline_row) - 1
@@ -176,6 +235,9 @@ def drawdown_metrics(dates, p, eps, level):
     years = (dates[-1] - dates[0]).days / 365.25
     out = {"episodes": len(hits), "recovered": len(done), "open": len(hits) - len(done),
            "every_years": years / len(hits) if hits else None}
+    if hits:
+        pct = np.array([1 - p[s] / p[eps[k][0]] for k, s in hits])
+        out.update(pct_median=float(np.median(pct)), pct_low=float(pct.min()), pct_high=float(pct.max()))
     if done:
         depth, further, to_low, to_rec = (np.array(v, float) for v in zip(*done))
         out.update(depth_median=np.median(depth), depth_worst=depth.min(),
@@ -214,11 +276,13 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     for v, allowed in ((HEADLINE_WAIT_MONTHS, WAIT_MONTHS), (HEADLINE_RESULT_MONTHS, RESULT_MONTHS)):
         if v not in allowed:
             raise SystemExit("After Drawdown: default wait and result period must be in WAIT_MONTHS and RESULT_MONTHS.")
+    configure(dates, p)
     eps, df = all_cases(dates, p, levels)
     if df.empty:
         print("After Drawdown: skipped, no completed cases.")
         return False
     depth = {k: p[a:b].min() / p[a] - 1 for k, (a, b, _) in enumerate(eps)}
+    du = {k: deepest_fall(p, a, b) for k, (a, b, _) in enumerate(eps)}     # deepest fall in the chosen unit
     stats = stats_table(list(depth.items()), df)
 
     summary, path, lev, robust, epi, guide, data, st = [
@@ -284,8 +348,8 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         return f'IFERROR(N({look("cases", **kw)}),0)'
 
     banner = {
-        "level": f'"Drawdown level "&TEXT({LEVEL},"0%")',
-        "drop": f'"Further drop "&TEXT({DROP},"0%")',
+        "level": f'"Drawdown level "&{lv_xl(LEVEL)}',
+        "drop": f'"Further drop "&{lv_xl(DROP)}',
         "wait": f'"Wait "&{WAIT}&"M"',
         "result": f'"Result after "&{RESULT}&"M"'}
 
@@ -297,8 +361,10 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     peak = int(np.flatnonzero(p == np.maximum.accumulate(p))[-1])
     now_dd = p[-1] / p[peak] - 1
     deepest = p[peak:].min() / p[peak] - 1
-    reached = [x for x in levels if deepest <= -x + 1e-12]
-    default_level = max(reached) if reached else (0.20 if 0.20 in levels else levels[0])
+    deepest_u = deepest_fall(p, peak, len(p))
+    reached = [x for x in levels if deepest_u >= x - 1e-12]
+    pref = 0.20 if UNIT == "percent" else 1.0
+    default_level = max(reached) if reached else (pref if pref in levels else levels[0])
     put(summary, 1, 1, "After Drawdown: buy now, or wait?", bold=True, size=14)
     put(summary, 2, 1, "Historical results, not forecasts. Definitions are on the Guide tab.", italic=True)
     band(summary, 4, "TODAY (as of the last price date)", 7)
@@ -307,13 +373,26 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
             ("All-time high date", dates[peak].to_pydatetime(), "yyyy-mm-dd"),
             ("Drawdown now", float(now_dd), PCT),
             ("Deepest in this episode", float(deepest), PCT),
-            ("Deepest level already signalled", max(reached) if reached else "none", PCT)], 5):
+            ("Deepest level already signalled", max(reached) if reached else "none", LV)], 5):
         put(summary, r, 1, a)
         put(summary, r, 2, v, fmt, color="0000FF")
+    if UNIT == "sigma":
+        sig_now = SIG[-1]
+        for r, (a, v, fmt) in enumerate([
+                ("Yearly volatility (sigma) now", float(sig_now), PCT),
+                ("Drawdown now, in sigma", float(-np.log(p[-1] / p[peak]) / sig_now), SIGMA_FMT),
+                ("Deepest in this episode, in sigma", float(deepest_u), SIGMA_FMT)], 5):
+            put(summary, r, 4, a)
+            put(summary, r, 7, v, fmt, color="0000FF")
+        put(summary, 8, 4, "Selected level, as a % fall today")
+        put(summary, 8, 7, "=1-EXP(-$B$12*$G$5)", PCT)
+        put(summary, 9, 4, "Selected further drop, as a % fall today")
+        put(summary, 9, 7, "=1-EXP(-$B$13*$G$5)", PCT)
     band(summary, 11, "SELECT (yellow cells; every tab follows these)", 7)
     for r, (label, value, options, fmt) in enumerate([
-            ("Drawdown level", default_level, levels, PCT),
-            ("Further drop", 0.10 if 0.10 in FURTHER_DROPS else FURTHER_DROPS[0], FURTHER_DROPS, PCT),
+            ("Drawdown level", default_level, levels, LV),
+            ("Further drop", (0.10 if UNIT == "percent" else 0.5) if (0.10 if UNIT == "percent" else 0.5) in FURTHER_DROPS
+             else FURTHER_DROPS[0], FURTHER_DROPS, LV),
             ("Longest wait (months)", HEADLINE_WAIT_MONTHS, WAIT_MONTHS, "0"),
             ("Result after (months)", HEADLINE_RESULT_MONTHS, RESULT_MONTHS, "0")], 12):
         put(summary, r, 1, label)
@@ -351,9 +430,12 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     band(dd, 4, "CURRENT DRAWDOWN compared with past, recovered falls", 14)
     items = [("Drawdown now", float(now_dd), PCT), ("Deepest so far", float(deepest), PCT),
              ("Days since the all-time high", (dates[-1] - dates[peak]).days if now_dd < 0 else 0, "#,##0")]
+    if UNIT == "sigma":
+        items[2:2] = [("Drawdown now, in sigma", float(-np.log(p[-1] / p[peak]) / SIG[-1]), SIGMA_FMT),
+                      ("Deepest so far, in sigma", float(deepest_u), SIGMA_FMT)]
     if deepest < 0:
         similar = [(depth[k], (dates[rec] - dates[a]).days) for k, (a, b, rec) in enumerate(eps)
-                   if rec is not None and depth[k] <= deepest + 1e-12]
+                   if rec is not None and du[k] >= deepest_u - 1e-12]
         items.append(("Past falls at least this deep", len(similar), "0"))
         if similar:
             d, days = (np.array(v, float) for v in zip(*similar))
@@ -377,13 +459,17 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
                ("Days signal to bottom: longest", "low_longest", "#,##0"),
                ("Days signal to recovery: median", "rec_median", "#,##0"),
                ("Days signal to recovery: longest", "rec_longest", "#,##0")]
-    band(dd, top, "BY DRAWDOWN LEVEL (depth, further fall and days use recovered episodes only)", 14)
+    if UNIT == "sigma":
+        metrics += [("% fall at signal: median", "pct_median", PCT), ("% fall at signal: lowest", "pct_low", PCT),
+                    ("% fall at signal: highest", "pct_high", PCT)]
+    ncols = 2 + len(metrics)
+    band(dd, top, "BY DRAWDOWN LEVEL (depth, further fall and days use recovered episodes only)", ncols)
     head(dd, top + 1, ["Drawdown level", "Evidence"] + [m[0] for m in metrics])
     dd.row_dimensions[top + 1].height = 42
     found = {level: drawdown_metrics(dates, p, eps, level) for level in levels}
     for r, level in enumerate(levels, top + 2):
         m = found[level]
-        put(dd, r, 1, level, PCT, bold=True)
+        put(dd, r, 1, level, LV, bold=True)
         weak = m["recovered"] < MIN_CASES
         put(dd, r, 2, "none" if not m["recovered"] else "FEW CASES" if weak else "ok",
             color="C00000" if weak else "000000")
@@ -394,24 +480,24 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
                 ).alignment = Alignment(horizontal="right")
 
     grid_top = top + len(levels) + 4
-    width = max(len(levels) + 2, 14)
+    width = max(len(levels) + 2, ncols)
     band(dd, grid_top, "HAVING REACHED A LEVEL, HOW OFTEN DID THE FALL REACH A DEEPER ONE? (recovered episodes)",
          width)
-    head(dd, grid_top + 1, ["Reached \\ went on to", "Cases"] + list(levels), PCT)
+    head(dd, grid_top + 1, ["Reached \\ went on to", "Cases"] + list(levels), LV)
     for r, level in enumerate(levels, grid_top + 2):
-        base = [depth[k] for k, _ in signals(p, eps, level) if eps[k][2] is not None]
-        put(dd, r, 1, level, PCT, bold=True)
+        base = [du[k] for k, _ in signals(p, eps, level) if eps[k][2] is not None]
+        put(dd, r, 1, level, LV, bold=True)
         put(dd, r, 2, len(base), "0")
         for c, deeper in enumerate(levels, 3):
             if deeper <= level:
                 continue
-            v = float(np.mean([x <= -deeper + 1e-12 for x in base])) if base else "n/a"
+            v = float(np.mean([x >= deeper - 1e-12 for x in base])) if base else "n/a"
             cell = put(dd, r, c, v, PCT)
             cell.alignment = Alignment(horizontal="right")
             if base and v >= 0.33:
                 shade = "5B9BD5" if v >= 0.66 else "BDD7EE"
                 cell.fill = PatternFill("solid", fgColor=shade)
-    reached_now = [x for x in levels if deepest <= -x + 1e-12]
+    reached_now = reached
     if reached_now:
         i = levels.index(max(reached_now))
         for r in (top + 2 + i, grid_top + 2 + i):
@@ -451,7 +537,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     head(scan, 1, ["Option", "Further drop", "Wait (months)", "Cases", "Median value", "Share waiting won",
                    "Drop arrived", "Score"])
     options = [(f"Buy {w}M after the signal", None, w) for w in WAIT_MONTHS]
-    options += [(f"Wait up to {w}M for a further {d:.0%} drop", d, w) for d in FURTHER_DROPS for w in WAIT_MONTHS]
+    options += [(f"Wait up to {w}M for a further {lv_text(d)} drop", d, w) for d in FURTHER_DROPS for w in WAIT_MONTHS]
     for r, (label, d, w) in enumerate(options, 2):
         put(scan, r, 1, label)
         if d is None:
@@ -476,9 +562,9 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     pos = f"MATCH(MAX({rng('H')}),{rng('H')},0)"
     pick = lambda c: f"INDEX({rng(c)},{pos})"
     put(summary, 3, 1,
-        f'=IF(COUNT({rng("E")})=0,"Verdict ("&TEXT({LEVEL},"0%")&" drawdown, "&{RESULT}&"M result): no completed cases.",'
-        f'IF(COUNT({rng("H")})=0,"Verdict ("&TEXT({LEVEL},"0%")&" drawdown, "&{RESULT}&"M result): none of the "&COUNT({rng("E")})&" options tested (delays, and further drops by waits) has clearly helped. Buying now has been as good or better.",'
-        f'"Verdict ("&TEXT({LEVEL},"0%")&" drawdown, "&{RESULT}&"M result): "&{pick("A")}&" (median "&TEXT({pick("E")},"+0.0%;-0.0%")&", waiting won "&TEXT({pick("F")},"0%")'
+        f'=IF(COUNT({rng("E")})=0,"Verdict ("&{lv_xl(LEVEL)}&" drawdown, "&{RESULT}&"M result): no completed cases.",'
+        f'IF(COUNT({rng("H")})=0,"Verdict ("&{lv_xl(LEVEL)}&" drawdown, "&{RESULT}&"M result): none of the "&COUNT({rng("E")})&" options tested (delays, and further drops by waits) has clearly helped. Buying now has been as good or better.",'
+        f'"Verdict ("&{lv_xl(LEVEL)}&" drawdown, "&{RESULT}&"M result): "&{pick("A")}&" (median "&TEXT({pick("E")},"+0.0%;-0.0%")&", waiting won "&TEXT({pick("F")},"0%")'
         f'&IF(ISNUMBER({pick("G")}),", drop arrived "&TEXT({pick("G")},"0%"),"")&", "&{pick("D")}&" cases). '
         f'Best of "&COUNT({rng("E")})&" options tested; check Path and Delay for neighbours."'
         f'&IF({pick("D")}<{MIN_CASES}," FEW CASES: weak evidence.","")))', bold=True, color="1F3864")
@@ -497,7 +583,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     dfirst, dend = 7, 6 + len(levels)
     for i, level in enumerate(levels):
         r = dfirst + i
-        put(dly, r, 1, level, PCT, bold=True)
+        put(dly, r, 1, level, LV, bold=True)
         put(dly, r, 2, f"=IFERROR(N({dlook('cases', f'$A{r}', WAIT_MONTHS[0])}),0)", "0")
         put(dly, r, 3, "=" + dlook("now_mean", f"$A{r}", WAIT_MONTHS[0]), PCT).alignment = Alignment(horizontal="right")
         for j, delay in enumerate(WAIT_MONTHS):
@@ -560,7 +646,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     p_helper = days_top + len(FURTHER_DROPS) + 6    # hidden: cases where the drop arrived
     for i, drop in enumerate(FURTHER_DROPS):
         r = 8 + i
-        put(path, r, 1, drop, PCT, bold=True)
+        put(path, r, 1, drop, LV, bold=True)
         for j, w in enumerate(WAIT_MONTHS):
             kw = dict(wait=f"{get_column_letter(2 + j)}$6", drop=f"$A{r}")
             f = look(measures[-1][1], **kw)
@@ -574,7 +660,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     head(path, days_top + 1, ["Further drop \\ longest wait"] + list(WAIT_MONTHS), '0"M"')
     for i, drop in enumerate(FURTHER_DROPS):
         r = days_top + 2 + i
-        put(path, r, 1, drop, PCT, bold=True)
+        put(path, r, 1, drop, LV, bold=True)
         for j, w in enumerate(WAIT_MONTHS):
             put(path, r, 2 + j, "=" + look("days", wait=f"{get_column_letter(2 + j)}${days_top + 1}", drop=f"$A{r}"),
                 "0").alignment = Alignment(horizontal="right")
@@ -621,7 +707,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     for i, level in enumerate(levels):
         r = 6 + i
         kw = dict(level=f"$A{r}")
-        put(lev, r, 1, level, PCT, bold=True)
+        put(lev, r, 1, level, LV, bold=True)
         put(lev, r, 2, "=" + cases(**kw), "0")
         put(lev, r, 3, f'=IF(B{r}=0,"none",IF(B{r}<{MIN_CASES},"FEW CASES","ok"))')
         for c, field in enumerate(("now_mean", "now_median", "now_positive", "mae", "mfe",
@@ -653,7 +739,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     for i, level in enumerate(levels):
         r = 6 + i
         kw = dict(level=f"$A{r}")
-        put(robust, r, 1, level, PCT, bold=True)
+        put(robust, r, 1, level, LV, bold=True)
         put(robust, r, 2, "=" + cases(**kw), "0")
         for c, field in enumerate(("diff_mean", "earlier", "later", "no_crash"), 3):
             put(robust, r, c, "=" + look(field, **kw), PCT)
@@ -678,7 +764,7 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
             elif c == 5:
                 put(data, r, c, int(v) + 1)
             elif v is not None and not (isinstance(v, float) and np.isnan(v)):
-                put(data, r, c, v, PCT if c in (1, 4) or c >= 11 else None, color="0000FF")
+                put(data, r, c, v, LV if c in (1, 4) else PCT if c >= 11 else None, color="0000FF")
     end_data = len(df) + 1
     data.freeze_panes = "A2"
     data.auto_filter.ref = f"A1:S{end_data}"
@@ -689,14 +775,14 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
         return f"Data!${letter}$2:${letter}${end_data}"
 
     # ---- Episodes ----
-    put(epi, 1, 1, f"Episodes that fell {min(levels):.0%} or more, with the selected case", bold=True, size=14)
+    put(epi, 1, 1, f"Episodes that fell {lv_text(min(levels))} or more, with the selected case", bold=True, size=14)
     selection(epi, "level", "drop", "wait", "result")
     head(epi, 5, ["Episode", "Peak date", "Trough date", "Recovery date", "Depth", "Days peak to trough",
                   "Days trough to recovery", "Signal date", "Drop arrived?", "Buy now", "Wait for lower",
-                  "Value of waiting"])
+                  "Value of waiting"] + (["Depth in sigma"] if UNIT == "sigma" else []))
     r = 6
     for k, (a, b, rec) in enumerate(eps):
-        if depth[k] > -min(levels) + 1e-12:
+        if du[k] < min(levels) - 1e-12:
             continue
         low = a + int(np.argmin(p[a:b]))
         for c, (v, fmt) in enumerate([
@@ -704,8 +790,11 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
                 (dates[low].to_pydatetime(), "yyyy-mm-dd"),
                 (dates[rec].to_pydatetime() if rec is not None else "open", "yyyy-mm-dd"),
                 (float(depth[k]), PCT), ((dates[low] - dates[a]).days, "#,##0"),
-                ((dates[rec] - dates[low]).days if rec is not None else "open", "#,##0")], 1):
+                ((dates[rec] - dates[low]).days if rec is not None else "open", "#,##0")]
+                , 1):
             put(epi, r, c, v, fmt, color="0000FF")
+        if UNIT == "sigma":
+            put(epi, r, 13, float(du[k]), SIGMA_FMT, color="0000FF")
         crit = (f'{col("Episode")},$A{r},{col("Drawdown level")},{LEVEL},{col("Result months")},{RESULT},'
                 f'{col("Wait months")},{WAIT},{col("Further drop")},{DROP}')
         for c, name, fmt in ((8, "Signal date", "yyyy-mm-dd"), (9, "Fell further in time", None),
@@ -723,8 +812,17 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     # ---- Guide ----
     put(guide, 1, 1, "Guide", bold=True, size=14)
     items = [
-        ("Signal", "First daily close at the drawdown level or more below the all-time high, once per episode."),
-        ("Further drop", "Extra fall measured from the signal close."),
+        ("Signal", "First daily close at the drawdown level or more below the all-time high, once per episode."
+         if UNIT == "percent" else
+         "First daily close where the fall below the all-time high, ln(peak / close), is at least the level times "
+         "the yearly volatility known that day, once per episode. No signals before 252 daily returns exist."),
+        ("Further drop", "Extra fall measured from the signal close." if UNIT == "percent" else
+         "Extra fall from the signal close: the further drop times the yearly volatility on the signal day, "
+         "as a log move (a rise of the same size is used for the rebound rule)."),
+        *([("Sigma", "Yearly volatility = standard deviation of daily log returns over all data up to that day, times the "
+            "square root of the observations per year in this data. A level of 1.0 is a fall of one yearly sigma; "
+            "% fall = 1 - exp(-level x sigma). Summary shows today's percent equivalent, Drawdowns shows the % fall "
+            "at each past signal.")] if UNIT == "sigma" else []),
         ("Buy now", "Invest at the signal close."),
         ("Wait for lower", "Buy at the first close lower than the signal close by the further drop or more; otherwise when the wait ends."),
         ("Half and half", "Half now, half by the wait rule."),
@@ -749,11 +847,17 @@ def add_after_drawdown(wb, dates, p, levels, info=()):
     return True
 
 
-def build_standalone(prices, name, source, out, levels=DRAWDOWN_LEVELS):
+def build_standalone(prices, name, source, out, levels=None):
     """Create and save the After Drawdown workbook."""
+    if LEVEL_UNIT not in ("percent", "sigma"):
+        raise SystemExit('LEVEL_UNIT must be "percent" or "sigma".')
+    if levels is None:
+        levels = DRAWDOWN_LEVELS_SIGMA if LEVEL_UNIT == "sigma" else DRAWDOWN_LEVELS
     levels = sorted(set(levels))
-    if not levels or not all(0 < v < 1 for v in levels):
+    if LEVEL_UNIT == "percent" and (not levels or not all(0 < v < 1 for v in levels)):
         raise SystemExit("DRAWDOWN_LEVELS must be decimals between 0 and 1 (0.10 = 10%).")
+    if LEVEL_UNIT == "sigma" and (not levels or not all(v > 0 for v in levels)):
+        raise SystemExit("DRAWDOWN_LEVELS_SIGMA must be positive numbers (1.0 = one yearly sigma).")
     wb = Workbook()
     blank = wb.active
     info = [("Instrument", name), ("Data source", source), ("Run date", f"{dt.date.today():%Y-%m-%d}"),
@@ -773,12 +877,16 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--ticker", default=TICKER)
     ap.add_argument("--csv", help="use a local price file instead of downloading")
+    ap.add_argument("--unit", choices=("percent", "sigma"), help="levels in % falls or in yearly sigmas "
+                    "(default: LEVEL_UNIT at the top)")
     ap.add_argument("--out", help="output .xlsx name (saved in results/) or a path with folders")
     a = ap.parse_args()
+    if a.unit:
+        LEVEL_UNIT = a.unit
     label = a.ticker if not a.csv else (a.ticker if a.ticker != TICKER else "CSV data")
     series, src = load_prices(a.ticker, a.csv)
     safe = "".join(ch for ch in label if ch.isalnum() or ch in "-_") or "output"
-    out = Path(a.out or f"after_drawdown_{safe}.xlsx")
+    out = Path(a.out or f"after_drawdown_{safe}{'_sigma' if LEVEL_UNIT == 'sigma' else ''}.xlsx")
     if out.parent == Path("."):          # bare file name -> results folder
         out = Path(__file__).resolve().parent / "results" / out
     out.parent.mkdir(parents=True, exist_ok=True)

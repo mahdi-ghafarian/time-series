@@ -18,6 +18,7 @@ Keep `after_drawdown.py` and `prices.py` in the same folder, and run from that f
 python after_drawdown.py                       # TICKER in after_drawdown.py
 python after_drawdown.py --ticker ^GSPC
 python after_drawdown.py --csv prices.csv      # Date + 'Adj Close' or 'Close'
+python after_drawdown.py --unit sigma          # levels in yearly sigmas (see Sigma mode)
 ```
 
 The file is saved as `results/after_drawdown_<ticker>.xlsx`; `--out` changes the name. The workbook tabs are listed under **Workbook tabs** below. At least about 300 daily prices are needed.
@@ -68,6 +69,17 @@ Set the **drawdown level, further drop, longest wait and result period** in the 
 | Stats, DelayStats, Scan | Lookup tables | Summary numbers for every combination, read by the result tabs; Scan lists every delay and drop-by-wait option behind the Summary verdict | |
 
 **Path colours:** green means waiting did better and red means buying now did better (darker beyond 15%) in the value views; share waiting won is green above 50% and red below; the other shares use darker blue for more often. A grey cell means the drop was never reached in any case within the wait. Few cases are not greyed out; check the Cases row.
+
+## Sigma mode
+
+By default, levels and further drops are percentage falls. With `LEVEL_UNIT = "sigma"` (or `--unit sigma`) they are multiples of the asset's yearly volatility, so a level means about the same degree of unusual for any asset or era. The whole workbook is built on the chosen basis, and the file name ends in `_sigma`. Percent mode is unchanged.
+
+- **Sigma:** the standard deviation of daily log returns over all data up to each day (no look-ahead, no window setting), times the square root of the observations per year in the data (about 252 for stocks, 365 for BTC).
+- **Signal:** the first close where `ln(peak / close)` is at least `level x sigma` on that day, once per episode. No signals until 252 daily returns exist.
+- **Further drop:** `further drop x sigma` on the signal day, as a log move. The rebound rule uses the same size upward.
+- **Reading it:** % fall = `1 - exp(-level x sigma)`. For example, with sigma 18%, a level of 1.0 is a 16.5% fall; with sigma 65% it is 47.8%. Summary shows today's sigma and what the selected level and further drop mean in percent today. Drawdowns adds the % fall at each past signal (median, lowest, highest). Episodes adds each fall's depth in sigma.
+- **Lists:** `DRAWDOWN_LEVELS_SIGMA` and `FURTHER_DROPS_SIGMA` (0.25 to 3 in steps of 0.25) replace the percent lists in this mode.
+- **Limits:** the sigma uses all history so far, so it moves slowly and mostly removes the difference between assets; it does not adjust for calm versus volatile periods. It does not add history, so deep levels still have few cases. Early signals use a noisier sigma.
 
 ## Quick decision process
 
@@ -139,8 +151,10 @@ At the top of `after_drawdown.py`:
 | Setting | Meaning |
 |---|---|
 | `TICKER` | Symbol used when `--ticker` is not given |
-| `DRAWDOWN_LEVELS` | Falls from the all-time high that trigger a signal |
-| `FURTHER_DROPS` | Further falls to wait for (also the rebound size) |
+| `LEVEL_UNIT` | `"percent"` (default) or `"sigma"`: the unit of levels and further drops |
+| `DRAWDOWN_LEVELS` | Falls from the all-time high that trigger a signal (percent mode) |
+| `DRAWDOWN_LEVELS_SIGMA`, `FURTHER_DROPS_SIGMA` | The same lists in yearly sigmas (sigma mode) |
+| `FURTHER_DROPS` | Further falls to wait for (also the rebound size), percent mode |
 | `WAIT_MONTHS` | Longest waits |
 | `RESULT_MONTHS` | Result periods |
 | `HEADLINE_WAIT_MONTHS`, `HEADLINE_RESULT_MONTHS` | Wait and result period selected when the workbook opens |
